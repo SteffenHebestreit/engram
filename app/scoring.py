@@ -82,6 +82,32 @@ def autocut(scores: list[float], min_keep: int, min_gap: float) -> int:
     return n
 
 
+def retrieval_confidence(
+    rerank_scores: list[float],
+) -> tuple[float | None, float | None]:
+    """Raw retrieval-confidence signal for an agent to threshold (CRAG-style).
+
+    Returns `(top_rerank_score, score_gap)`:
+    - `top_rerank_score`: the best hit's reranker score (absolute relevance —
+      scale depends on the reranker, so compare within one deployment).
+    - `score_gap`: the min-max normalized margin between the best two hits in
+      [0, 1] — ~1.0 means a clear winner, ~0 means the top hits are
+      indistinguishable (ambiguous retrieval). None with fewer than two results.
+
+    Deliberately RAW (not a {high/ambiguous/low} label): an authoritative wrong
+    label is worse than a number the agent thresholds for its own re-query loop.
+    """
+    if not rerank_scores:
+        return None, None
+    ordered = sorted(rerank_scores, reverse=True)
+    top = ordered[0]
+    if len(ordered) < 2:
+        return top, None
+    spread = ordered[0] - ordered[-1]
+    gap = (ordered[0] - ordered[1]) / spread if spread > 0 else 0.0
+    return top, gap
+
+
 def sparse_dot(a: dict[str, float], b: dict[str, float]) -> float:
     """Dot product of two BGE-M3 learned-sparse term-weight maps (over shared
     terms) — the exact-term match score the dense vector smooths away."""

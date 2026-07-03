@@ -29,6 +29,7 @@ from .models import (
 )
 from .observability import configure_logging
 from .registry import load_entrypoints
+from .scoring import retrieval_confidence
 from .search import search
 from .store import create_store
 
@@ -185,7 +186,13 @@ async def search_endpoint(req: SearchRequest):
     except ValueError as exc:
         # e.g. a non-tunable field in req.tuning
         raise HTTPException(status_code=422, detail=str(exc))
-    return SearchResponse(query=req.query, results=results)
+    top, gap = retrieval_confidence([r.rerank_score for r in results])
+    return SearchResponse(
+        query=req.query,
+        results=results,
+        top_rerank_score=round(top, 4) if top is not None else None,
+        score_gap=round(gap, 4) if gap is not None else None,
+    )
 
 
 @app.post("/eval", response_model=EvalResponse)

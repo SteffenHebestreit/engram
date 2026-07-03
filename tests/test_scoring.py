@@ -4,9 +4,29 @@ from app.scoring import (
     median_proximity_scores,
     recency_blend,
     recency_decay,
+    retrieval_confidence,
     sparse_dot,
     sparse_scores,
 )
+
+
+def test_retrieval_confidence_clear_winner_vs_ambiguous():
+    # a dominant top score -> gap near 1.0 (clear winner)
+    top, gap = retrieval_confidence([0.9, 0.2, 0.1])
+    assert top == 0.9
+    assert gap > 0.8
+    # bunched top scores -> small gap (ambiguous retrieval)
+    _, gap2 = retrieval_confidence([0.51, 0.50, 0.10])
+    assert gap2 < 0.1
+    # order-independent (sorts internally)
+    assert retrieval_confidence([0.2, 0.9, 0.1]) == (0.9, gap)
+
+
+def test_retrieval_confidence_edge_cases():
+    assert retrieval_confidence([]) == (None, None)  # no results
+    assert retrieval_confidence([0.7]) == (0.7, None)  # single result: no gap
+    # all-equal scores -> zero spread -> gap 0.0, not a division error
+    assert retrieval_confidence([0.5, 0.5, 0.5]) == (0.5, 0.0)
 
 
 def test_recency_decay_halves_at_one_half_life():
