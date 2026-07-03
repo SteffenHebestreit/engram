@@ -81,16 +81,19 @@ class Store(Protocol):
         ...
 
     # ── retrieval ────────────────────────────────────────────────────────────
+    # Read-side `tenant_id` accepts one scope or a scope SET (multi-agent swarm
+    # scopes): the filter is membership over the single scope each chunk was
+    # written with — see store_common.tenant_scopes. Write paths stay single.
     async def vector_search(
         self,
         channel: "VectorChannel",
         embedding: list[float],
         k: int,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]: ...
 
     async def fulltext_search(
-        self, query: str, k: int, tenant_id: str | None = None
+        self, query: str, k: int, tenant_id: str | list[str] | None = None
     ) -> list[dict[str, Any]]: ...
 
     async def fetch_siblings(
@@ -116,7 +119,7 @@ class Store(Protocol):
         k: int,
         min_sim: float,
         exclude_doc_id: str | None = None,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Existing chunks most similar to `embedding` by content-vector cosine,
         for the memory write-path (near-duplicate detection at ingest).
@@ -162,7 +165,7 @@ class Store(Protocol):
         query_embedding: list[float],
         min_sim: float,
         max_neighbors: int,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Agent-memory recall: given the current query embedding, find recorded
         feedback whose query embedding is ≥ `min_sim` cosine-similar (up to

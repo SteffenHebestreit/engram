@@ -41,6 +41,7 @@ from .store_common import (
     sanitize_identifier,
     should_delete_document,
     tenant_fetch_k,
+    tenant_scopes,
 )
 
 log = logging.getLogger(__name__)
@@ -248,19 +249,21 @@ async def vector_search(
     index_name: str,
     embedding: list[float],
     k: int,
-    tenant_id: str | None = None,
+    tenant_id: str | list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Query one vector index; returns chunk fields plus the index score [0, 1].
 
-    With `tenant_id`, restricts to that tenant — the ANN returns its top-k before
-    the filter, so over-fetch `tenant_overfetch * k` then keep the tenant's k."""
-    fetch_k = tenant_fetch_k(k, tenant_id, get_settings().tenant_overfetch)
+    With `tenant_id` (one scope or a scope set — see store_common.tenant_scopes),
+    restricts to those scopes — the ANN returns its top-k before the filter, so
+    over-fetch `tenant_overfetch * k` then keep the caller's k."""
+    scopes = tenant_scopes(tenant_id)
+    fetch_k = tenant_fetch_k(k, scopes, get_settings().tenant_overfetch)
     async with driver.session() as session:
         result = await session.run(
             """
             CALL db.index.vector.queryNodes($index_name, $fetch_k, $embedding)
             YIELD node, score
-            WHERE $tenant IS NULL OR node.tenant_id = $tenant
+            WHERE $tenants IS NULL OR node.tenant_id IN $tenants
             RETURN node.id AS id, node.doc_id AS doc_id, node.text AS text,
                    node.summary AS summary, node.keywords AS keywords,
                    node.content_embedding AS content_embedding, score
@@ -269,7 +272,7 @@ async def vector_search(
             index_name=index_name,
             fetch_k=fetch_k,
             embedding=embedding,
-            tenant=tenant_id,
+            tenants=scopes,
             k=k,
         )
         return [dict(record) async for record in result]
@@ -281,18 +284,19 @@ async def nearest_chunks(
     k: int,
     min_sim: float,
     exclude_doc_id: str | None = None,
-    tenant_id: str | None = None,
+    tenant_id: str | list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Content-vector nearest neighbours of `embedding` (memory write-path
     near-duplicate primitive). Reuses the content vector index; ANN returns k,
     then we filter by `min_sim`, optionally exclude one document, and (for
-    multi-tenant dedup) restrict to one tenant."""
+    multi-tenant dedup) restrict to the given scope(s)."""
     settings = get_settings()
     channels = resolve_vector_channels(settings)
     content = next(
         (c for c in channels if c.embedding_prop == "content_embedding"), channels[0]
     )
-    fetch_k = tenant_fetch_k(k, tenant_id, settings.tenant_overfetch)
+    scopes = tenant_scopes(tenant_id)
+    fetch_k = tenant_fetch_k(k, scopes, settings.tenant_overfetch)
     async with driver.session() as session:
         result = await session.run(
             """
@@ -303,7 +307,7 @@ async def nearest_chunks(
             WITH node, 2.0 * score - 1.0 AS sim
             WHERE sim >= $min_sim
               AND ($exclude IS NULL OR node.doc_id <> $exclude)
-              AND ($tenant IS NULL OR node.tenant_id = $tenant)
+              AND ($tenants IS NULL OR node.tenant_id IN $tenants)
             RETURN node.id AS id, node.doc_id AS doc_id, node.seq AS seq,
                    node.text AS text, sim
             ORDER BY sim DESC
@@ -314,31 +318,32 @@ async def nearest_chunks(
             embedding=embedding,
             min_sim=min_sim,
             exclude=exclude_doc_id,
-            tenant=tenant_id,
+            tenants=scopes,
             k=k,
         )
         return [dict(record) async for record in result]
 
 
 async def fulltext_search(
-    driver: AsyncDriver, query: str, k: int, tenant_id: str | None = None
+    driver: AsyncDriver, query: str, k: int, tenant_id: str | list[str] | None = None
 ) -> list[dict[str, Any]]:
     """BM25-style lexical search over chunk text and summaries.
 
     Scores are Lucene scores (unbounded); callers must normalize before
-    fusing with the [0, 1] vector channel scores. With `tenant_id`, over-fetch
-    then restrict to that tenant.
+    fusing with the [0, 1] vector channel scores. With `tenant_id` (one scope or
+    a scope set), over-fetch then restrict to those scopes.
     """
     sanitized = _sanitize_fulltext_query(query)
     if not sanitized:
         return []
-    fetch_k = tenant_fetch_k(k, tenant_id, get_settings().tenant_overfetch)
+    scopes = tenant_scopes(tenant_id)
+    fetch_k = tenant_fetch_k(k, scopes, get_settings().tenant_overfetch)
     async with driver.session() as session:
         result = await session.run(
             """
             CALL db.index.fulltext.queryNodes($index, $q, {limit: $fetch_k})
             YIELD node, score
-            WHERE $tenant IS NULL OR node.tenant_id = $tenant
+            WHERE $tenants IS NULL OR node.tenant_id IN $tenants
             RETURN node.id AS id, node.doc_id AS doc_id, node.text AS text,
                    node.summary AS summary, node.keywords AS keywords,
                    node.content_embedding AS content_embedding, score
@@ -347,7 +352,7 @@ async def fulltext_search(
             index=FULLTEXT_INDEX,
             q=sanitized,
             fetch_k=fetch_k,
-            tenant=tenant_id,
+            tenants=scopes,
             k=k,
         )
         return [dict(record) async for record in result]

@@ -150,6 +150,20 @@ async def _assert_isolation(store, monkeypatch):
         )
         assert any(is_b(r.chunk_id) for r in mixed)
 
+        # --- scope-set reads (swarm scopes): a read set naming tenant A plus an
+        # unrelated shared scope must still never leak tenant B, on every path
+        read_set = [TENANT_A, "swarm-shared"]
+        set_hits = await store.vector_search(content_channel, q_emb, 20, read_set)
+        assert set_hits and not any(is_b(h["id"]) for h in set_hits)
+        set_ft = await store.fulltext_search("Topic", 20, read_set)
+        assert set_ft and not any(is_b(h["id"]) for h in set_ft)
+        set_near = await store.nearest_chunks(q_emb, 20, -1.0, tenant_id=read_set)
+        assert set_near and not any(is_b(n["id"]) for n in set_near)
+        scoped = await search_mod.search(
+            store, None, "what is topic zero?", tenant_id=read_set, tuning=tune
+        )
+        assert scoped and not any(is_b(r.chunk_id) for r in scoped)
+
         # --- isolation of destructive ops: deleting B's docs leaves A's intact ---
         await store.delete_document(b_doc)
         await store.delete_document(b_dup)

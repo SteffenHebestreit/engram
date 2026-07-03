@@ -50,6 +50,7 @@ from .store_common import (
     should_delete_document,
     source_removal_outcome,
     tenant_fetch_k,
+    tenant_scopes,
 )
 
 try:  # optional ANN index for sub-linear vector search (+ quantization)
@@ -232,16 +233,19 @@ class EngramDBStore:
         self._vec_dirty = False
 
     def _cosine_topk(
-        self, prop: str, embedding: list[float], k: int, tenant_id: str | None
+        self, prop: str, embedding: list[float], k: int,
+        tenant_id: str | list[str] | None,
     ) -> list[tuple[str, float]]:
         """Top-k (chunk_id, cosine) for one channel — ANN index when available,
-        exact matmul otherwise. Tenant filtering over-fetches the index then keeps
-        the tenant's k (same trick as the per-tenant ef_search bump elsewhere)."""
+        exact matmul otherwise. Scope filtering (one tenant or a scope set)
+        over-fetches the index then keeps the caller's k (same trick as the
+        per-tenant ef_search bump elsewhere)."""
         if self._vec_dirty:
             self._rebuild_vectors()
         entry = self._vec_cache.get(prop)
         if not entry or not entry["ids"] or k <= 0:
             return []
+        scopes = tenant_scopes(tenant_id)
         ids, tenants = entry["ids"], entry["tenants"]
         q = np.asarray(embedding, dtype=np.float32)
         q = q / (float(np.linalg.norm(q)) or 1.0)
@@ -251,8 +255,8 @@ class EngramDBStore:
             codes = entry["codes"]
             qbits = np.packbits(q > 0)
             ham = _POPCOUNT[np.bitwise_xor(codes, qbits)].sum(axis=1, dtype=np.int32)
-            if tenant_id is not None:
-                ham[tenants != tenant_id] = np.iinfo(np.int32).max  # drop from shortlist
+            if scopes is not None:
+                ham[~np.isin(tenants, scopes)] = np.iinfo(np.int32).max  # drop
             shortlist = min(n, k * _B1_RESCORE_MULT)
             cand = (
                 np.argpartition(ham, shortlist - 1)[:shortlist]
@@ -271,7 +275,7 @@ class EngramDBStore:
             out = []
             for si in np.argsort(-cscore):
                 i = int(cand[si])
-                if tenant_id is not None and tenants[i] != tenant_id:
+                if scopes is not None and tenants[i] not in scopes:
                     continue
                 out.append((ids[i], float(cscore[si])))
                 if len(out) >= k:
@@ -280,12 +284,12 @@ class EngramDBStore:
 
         if "index" in entry:
             # honor TENANT_OVERFETCH like the other backends (was a hardcoded k*8)
-            count = tenant_fetch_k(k, tenant_id, self._tenant_overfetch, cap=n)
+            count = tenant_fetch_k(k, scopes, self._tenant_overfetch, cap=n)
             m = entry["index"].search(q, count)
             out = []
             for key, dist in zip(np.atleast_1d(m.keys), np.atleast_1d(m.distances)):
                 i = int(key)
-                if tenant_id is not None and tenants[i] != tenant_id:
+                if scopes is not None and tenants[i] not in scopes:
                     continue
                 out.append((ids[i], 1.0 - float(dist)))  # cos: sim = 1 - distance
                 if len(out) >= k:
@@ -293,8 +297,8 @@ class EngramDBStore:
             return out
 
         scores = entry["mat"] @ q  # exact cosine (rows already normalized)
-        if tenant_id is not None:
-            scores = np.where(tenants == tenant_id, scores, -np.inf)
+        if scopes is not None:
+            scores = np.where(np.isin(tenants, scopes), scores, -np.inf)
         kk = min(k, n)
         idx = np.argpartition(-scores, kk - 1)[:kk] if kk < n else np.arange(n)
         idx = idx[np.argsort(-scores[idx])]
@@ -409,8 +413,11 @@ class EngramDBStore:
         return out
 
     # ── retrieval ────────────────────────────────────────────────────────────
-    def _tenant_ok(self, rec: dict[str, Any], tenant_id: str | None) -> bool:
-        return tenant_id is None or rec.get("tenant_id") == tenant_id
+    def _tenant_ok(
+        self, rec: dict[str, Any], tenant_id: str | list[str] | None
+    ) -> bool:
+        scopes = tenant_scopes(tenant_id)
+        return scopes is None or rec.get("tenant_id") in scopes
 
     def _hit(self, rec: dict[str, Any], score: float) -> dict[str, Any]:
         return {
@@ -422,7 +429,7 @@ class EngramDBStore:
 
     async def vector_search(
         self, channel: "VectorChannel", embedding: list[float], k: int,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         return [
             self._hit(self._chunks[cid], score)
@@ -450,7 +457,7 @@ class EngramDBStore:
         return scores
 
     async def fulltext_search(
-        self, query: str, k: int, tenant_id: str | None = None
+        self, query: str, k: int, tenant_id: str | list[str] | None = None
     ) -> list[dict[str, Any]]:
         scores = self._bm25(query, tenant_id)
         ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
@@ -550,7 +557,8 @@ class EngramDBStore:
 
     async def nearest_chunks(
         self, embedding: list[float], k: int, min_sim: float,
-        exclude_doc_id: str | None = None, tenant_id: str | None = None,
+        exclude_doc_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         # full ranked list via the matmul, then apply min_sim + exclude_doc_id
         # (this is the ingest-time dedup primitive, not the search hot path)
@@ -613,7 +621,7 @@ class EngramDBStore:
         query_embedding: list[float],
         min_sim: float,
         max_neighbors: int,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Agent-memory recall: chunk hits that were *used* for past queries similar
         to this one, each scored by the best query-query cosine (`memory_score`).

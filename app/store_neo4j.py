@@ -83,14 +83,14 @@ class Neo4jStore:
         channel: "VectorChannel",
         embedding: list[float],
         k: int,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         return await graph.vector_search(
             self._driver, channel.index, embedding, k, tenant_id
         )
 
     async def fulltext_search(
-        self, query: str, k: int, tenant_id: str | None = None
+        self, query: str, k: int, tenant_id: str | list[str] | None = None
     ) -> list[dict[str, Any]]:
         return await graph.fulltext_search(self._driver, query, k, tenant_id)
 
@@ -117,7 +117,7 @@ class Neo4jStore:
         k: int,
         min_sim: float,
         exclude_doc_id: str | None = None,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         return await graph.nearest_chunks(
             self._driver, embedding, k, min_sim, exclude_doc_id, tenant_id
@@ -147,7 +147,7 @@ class Neo4jStore:
         query_embedding: list[float],
         min_sim: float,
         max_neighbors: int,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict]:
         return []  # agent-memory boost not implemented for the Neo4j backend yet
 

@@ -16,8 +16,10 @@ engram matches the quality of a well-tuned hybrid(dense + BM25) + rerank pipelin
   **~2× faster multi-hop** than Neo4j + PPR — at the same quality.
 - **Pluggable store.** Or run the identical pipeline on **Neo4j** (graph + GDS) or
   **PostgreSQL + pgvector** — pick by scale and the infra you already run.
-- **Built for agents.** An **MCP server**, multi-tenant isolation, recency, and an
-  opt-in agent-memory write-path (`/feedback`), over a hybrid + graph +
+- **Built for agents.** An **MCP server**, multi-tenant isolation with **swarm
+  scope-sets** (a search may read several scopes at once — an agent's private
+  memory plus its swarm's shared memory — with 0% cross-scope leakage), recency,
+  and an opt-in agent-memory write-path (`/feedback`), over a hybrid + graph +
   cross-encoder pipeline.
 
 ---

@@ -28,7 +28,7 @@ async def proxy_search(
     query: str,
     top_k: int = 8,
     preset: str | None = None,
-    tenant_id: str | None = None,
+    tenant_id: str | list[str] | None = None,
 ) -> list[dict]:
     body: dict = {"query": query}
     if top_k:
@@ -95,7 +95,7 @@ def build_server():
         query: str,
         top_k: int = 8,
         preset: str | None = None,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict]:
         """Search the document knowledge base for passages relevant to a query.
 
@@ -104,7 +104,9 @@ def build_server():
         explain why it was retrieved). Use this to gather grounding context to
         answer a question from the documents. `preset` optionally trades cost vs
         quality: "cheap" | "balanced" | "max_quality". `tenant_id` scopes the
-        search to one tenant's documents (omit for an untenanted knowledge base).
+        search: one tenant's documents, or a LIST of scopes readable together —
+        e.g. an agent's private scope plus its swarm's shared scope,
+        ["swarm1:alice", "swarm1:shared"] (omit for an unscoped knowledge base).
         """
         return await proxy_search(query, top_k, preset, tenant_id)
 

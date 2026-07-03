@@ -19,6 +19,7 @@ from .pipeline import get_expander, get_fusion, get_proximity
 from .presets import apply_preset
 from .rerank import get_reranker
 from .routing import get_router
+from .store_common import tenant_scopes
 from .scoring import (
     autocut,
     median_proximity_scores,
@@ -37,7 +38,7 @@ async def search(
     query: str,
     top_k: int | None = None,
     tuning: dict | None = None,
-    tenant_id: str | None = None,
+    tenant_id: str | list[str] | None = None,
 ) -> list[SearchResult]:
     """Search pipeline:
 
@@ -56,10 +57,13 @@ async def search(
        crowd out other relevant regions
     6. rerank, sort by reranker score and autocut after the first score cliff
 
-    With `tenant_id`, every chunk-surfacing read is restricted to that tenant for
-    0% cross-tenant leakage: the dense + fulltext channels filter in-scan, and the
-    graph siblings (which can reach another tenant's chunk via a shared keyword)
-    are filtered here before they enter the pool. `None` = untenanted search.
+    With `tenant_id` — one scope or a scope SET (e.g. an agent's private scope plus
+    its swarm's shared scope, `["swarm1:alice", "swarm1:shared"]`) — every
+    chunk-surfacing read is restricted to those scopes for 0% cross-scope leakage:
+    the dense + fulltext channels filter in-scan (set membership, the same
+    equality-class check as single-tenant reads), and the graph siblings (which
+    can reach another scope's chunk via a shared keyword) are filtered here before
+    they enter the pool. `None` = unscoped search.
     """
     started = time.perf_counter()
     base = get_settings()
@@ -128,12 +132,14 @@ async def search(
         store, list(seed_scores), settings
     )
 
-    # graph expansion can cross tenants: a HAS_KEYWORD sibling (or any sibling row)
-    # may belong to another tenant. The seeds are already tenant-filtered, but the
-    # siblings are not — drop any that aren't this tenant's before they enter the
-    # pool (the final isolation gate on the graph path).
-    if tenant_id is not None:
-        siblings = [s for s in siblings if s.get("tenant_id") == tenant_id]
+    # graph expansion can cross scopes: a HAS_KEYWORD sibling (or any sibling row)
+    # may belong to another tenant/scope. The seeds are already scope-filtered, but
+    # the siblings are not — drop any outside the caller's scope set before they
+    # enter the pool (the final isolation gate on the graph path). Same membership
+    # test as the in-scan filters, so siblings cannot bypass the scope boundary.
+    scopes = tenant_scopes(tenant_id)
+    if scopes is not None:
+        siblings = [s for s in siblings if s.get("tenant_id") in scopes]
 
     # graph proximity per sibling (parallel to `siblings`): personalized
     # PageRank spreads activation from the seeds and accumulates over multiple

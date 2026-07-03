@@ -6,6 +6,21 @@ All notable changes to **engram**. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- **Swarm scope-sets: multi-scope reads over the tenant seam (B3).** A search's
+  `tenant_id` now also accepts a LIST of scopes readable together — e.g. an
+  agent's private scope plus its swarm's shared scope,
+  `["swarm1:alice", "swarm1:shared"]` — on the HTTP API, the MCP `search` tool,
+  and every Store read (vector/fulltext/nearest_chunks/memory_candidates), with
+  the graph-sibling gate applying the same membership test so siblings cannot
+  bypass the scope boundary. Deliberately NOT a policy engine: chunks keep a
+  single `tenant_id` stamp on write, and the read filter stays the same
+  equality-class check (set membership) that earned the 0%-leakage guarantee;
+  which scopes a caller may read is the orchestrator's decision (engram holds no
+  auth model, same trust contract as single-tenant reads). A bare string behaves
+  exactly as before; `[]` normalizes to unscoped. Guarded by a new in-process
+  scope-leakage gate (tests/test_store_contract.py — proves the cross-scope
+  sibling leak is reachable and then that the pipeline never surfaces it) plus
+  scope-set assertions in the neo4j/pgvector integration isolation suite.
 - **Separate fast endpoint for the LLM metadata extractor + cost controls.** The
   opt-in `default` extractor (keywords + one-sentence summary per chunk) is the
   high-volume, low-difficulty LLM call, so it can now target its own small/fast

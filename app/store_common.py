@@ -132,8 +132,28 @@ def removal_deleted(deleted_chunks: int | None) -> dict[str, Any]:
     }
 
 
+def tenant_scopes(tenant_id: str | list[str] | None) -> list[str] | None:
+    """Normalize a read-side tenant/scope spec into a scope list (None = unscoped).
+
+    Multi-agent scopes (B3): a chunk is written with ONE `tenant_id` stamp, but a
+    read may span a SET of scopes — e.g. an agent's private scope plus its swarm's
+    shared scope: `["swarm1:alice", "swarm1:shared"]`. The filter stays a plain
+    set-membership test (`tenant_id IN scopes`), the same equality class that
+    earned the 0%-leakage guarantee — deliberately NOT a policy engine. Which
+    scopes a caller may read is the caller/orchestrator's decision; engram does
+    not hold an auth model (same trust contract as single-tenant reads).
+
+    A bare string is one scope; an empty list normalizes to None (unscoped).
+    """
+    if tenant_id is None:
+        return None
+    if isinstance(tenant_id, str):
+        return [tenant_id]
+    return list(tenant_id) or None
+
+
 def tenant_fetch_k(
-    k: int, tenant_id: str | None, overfetch: int, cap: int | None = None
+    k: int, tenant_id: str | list[str] | None, overfetch: int, cap: int | None = None
 ) -> int:
     """How many candidates to pull from an index before the tenant filter.
 

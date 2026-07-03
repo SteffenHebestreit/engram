@@ -32,9 +32,13 @@ class SearchRequest(BaseModel):
     # A "preset" key selects a named bundle (cheap/balanced/max_quality, see
     # app/presets.py); explicit fields here override the preset.
     tuning: dict[str, object] | None = None
-    # restrict the search to one tenant's documents (0% cross-tenant leakage);
-    # None = untenanted search (sees untenanted documents)
-    tenant_id: str | None = None
+    # restrict the search to one tenant's documents, or — for multi-agent swarm
+    # scopes — a LIST of scopes readable together (e.g. an agent's private scope
+    # plus its swarm's shared scope: ["swarm1:alice", "swarm1:shared"]). The
+    # filter is set membership over the single scope each document was written
+    # with (0% cross-scope leakage); which scopes a caller may read is the
+    # caller/orchestrator's decision. None = unscoped search.
+    tenant_id: str | list[str] | None = None
 
 
 class SearchResult(BaseModel):

@@ -37,6 +37,7 @@ from .store_common import (
     sanitize_identifier,
     should_delete_document,
     source_removal_outcome,
+    tenant_scopes,
 )
 
 if TYPE_CHECKING:
@@ -492,7 +493,7 @@ class PgvectorStore:
         query_embedding: list[float],
         min_sim: float,
         max_neighbors: int,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict]:
         return []  # agent-memory boost not implemented for the pgvector backend yet
 
@@ -536,30 +537,32 @@ class PgvectorStore:
         channel: "VectorChannel",
         embedding: list[float],
         k: int,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         from psycopg.rows import dict_row
 
         col = _safe_column(channel.embedding_prop)
         vec = np.asarray(embedding, dtype=np.float32)
+        scopes = tenant_scopes(tenant_id)
         async with self._pool.connection() as conn:
             async with conn.cursor(row_factory=dict_row) as cur:
                 # cosine distance <=> in [0,2]; similarity = 1 - distance. The
-                # tenant filter is applied in-scan (the isolation guarantee). HNSW
+                # scope filter is applied in-scan (the isolation guarantee). HNSW
                 # collects ef_search candidates *before* applying the filter, so a
-                # selective tenant in a large corpus can yield a short top-k; raise
+                # selective scope in a large corpus can yield a short top-k; raise
                 # ef_search (transaction-local) to over-fetch, mirroring the Neo4j
                 # backend's ×tenant_overfetch.
-                await self._set_tenant_ef_search(cur, k, tenant_id)
+                await self._set_tenant_ef_search(cur, k, scopes)
                 await cur.execute(
                     f"""
                     SELECT {_CHUNK_COLS}, 1 - ({col} <=> %(vec)s) AS score
                     FROM chunks
                     WHERE {col} IS NOT NULL
-                      AND (%(tenant)s::text IS NULL OR tenant_id = %(tenant)s::text)
+                      AND (%(tenants)s::text[] IS NULL
+                           OR tenant_id = ANY(%(tenants)s::text[]))
                     ORDER BY {col} <=> %(vec)s LIMIT %(k)s
                     """,
-                    {"vec": vec, "tenant": tenant_id, "k": k},
+                    {"vec": vec, "tenants": scopes, "k": k},
                 )
                 return [_row(r) for r in await cur.fetchall()]
 
@@ -569,42 +572,44 @@ class PgvectorStore:
         k: int,
         min_sim: float,
         exclude_doc_id: str | None = None,
-        tenant_id: str | None = None,
+        tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         from psycopg.rows import dict_row
 
         vec = np.asarray(embedding, dtype=np.float32)
+        scopes = tenant_scopes(tenant_id)
         # ANN top-k via the HNSW index, then filter by min_sim (mirrors the Neo4j
         # queryNodes-then-filter path); cosine similarity = 1 - cosine distance.
-        # tenant filter keeps dedup within-tenant.
+        # scope filter keeps dedup within the caller's scope(s).
         exclude_clause = "AND doc_id <> %(exclude)s" if exclude_doc_id else ""
         async with self._pool.connection() as conn:
             async with conn.cursor(row_factory=dict_row) as cur:
-                await self._set_tenant_ef_search(cur, k, tenant_id)
+                await self._set_tenant_ef_search(cur, k, scopes)
                 await cur.execute(
                     f"""
                     SELECT id, doc_id, seq, text,
                            1 - (content_embedding <=> %(vec)s) AS sim
                     FROM chunks
                     WHERE content_embedding IS NOT NULL {exclude_clause}
-                      AND (%(tenant)s::text IS NULL OR tenant_id = %(tenant)s::text)
+                      AND (%(tenants)s::text[] IS NULL
+                           OR tenant_id = ANY(%(tenants)s::text[]))
                     ORDER BY content_embedding <=> %(vec)s
                     LIMIT %(k)s
                     """,
-                    {"vec": vec, "k": k, "exclude": exclude_doc_id, "tenant": tenant_id},
+                    {"vec": vec, "k": k, "exclude": exclude_doc_id, "tenants": scopes},
                 )
                 rows = await cur.fetchall()
         return [r for r in rows if r["sim"] >= min_sim]
 
     async def _set_tenant_ef_search(
-        self, cur: Any, k: int, tenant_id: str | None
+        self, cur: Any, k: int, scopes: list[str] | None
     ) -> None:
-        """Transaction-local HNSW over-fetch for a tenant-filtered vector read.
+        """Transaction-local HNSW over-fetch for a scope-filtered vector read.
 
-        No-op when untenanted. ef_search is clamped to pgvector's [1, 1000] range.
+        No-op when unscoped. ef_search is clamped to pgvector's [1, 1000] range.
         SET LOCAL only affects the current transaction (the pooled connection's
         `async with` block), so it never leaks to other queries."""
-        if tenant_id is None:
+        if scopes is None:
             return
         overfetch = max(1, int(self._settings().tenant_overfetch))
         ef = min(1000, max(int(k), int(k) * overfetch))
@@ -613,12 +618,13 @@ class PgvectorStore:
         await cur.execute(f"SET LOCAL hnsw.ef_search = {ef}")
 
     async def fulltext_search(
-        self, query: str, k: int, tenant_id: str | None = None
+        self, query: str, k: int, tenant_id: str | list[str] | None = None
     ) -> list[dict[str, Any]]:
         from psycopg.rows import dict_row
 
         if not _sanitize_fulltext_query(query):
             return []
+        scopes = tenant_scopes(tenant_id)
         async with self._pool.connection() as conn:
             async with conn.cursor(row_factory=dict_row) as cur:
                 # Contextual BM25: the doc-situating context is its own generated
@@ -631,10 +637,11 @@ class PgvectorStore:
                            ts_rank(tsv, q) + ts_rank(context_tsv, q) AS score
                     FROM chunks, plainto_tsquery('english', %(query)s) q
                     WHERE (tsv @@ q OR context_tsv @@ q)
-                      AND (%(tenant)s::text IS NULL OR tenant_id = %(tenant)s::text)
+                      AND (%(tenants)s::text[] IS NULL
+                           OR tenant_id = ANY(%(tenants)s::text[]))
                     ORDER BY score DESC LIMIT %(k)s
                     """,
-                    {"query": query, "k": k, "tenant": tenant_id},
+                    {"query": query, "k": k, "tenants": scopes},
                 )
                 return [_row(r) for r in await cur.fetchall()]
 

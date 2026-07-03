@@ -20,6 +20,7 @@ from app.store_common import (
     should_delete_document,
     source_removal_outcome,
     tenant_fetch_k,
+    tenant_scopes,
 )
 
 # ── helper units ─────────────────────────────────────────────────────────────
@@ -90,6 +91,13 @@ def test_sanitizers():
     assert sanitize_fulltext_query('foo AND "bar")') == "foo AND  bar"
 
 
+def test_tenant_scopes_normalization():
+    assert tenant_scopes(None) is None
+    assert tenant_scopes("t1") == ["t1"]  # bare string = one scope (back-compat)
+    assert tenant_scopes(["a", "shared"]) == ["a", "shared"]
+    assert tenant_scopes([]) is None  # empty list = unscoped, not match-nothing
+
+
 # ── engramdb conformance (in-process, no services) ───────────────────────────
 
 PROPS = ["content_embedding"]
@@ -146,3 +154,95 @@ async def test_engramdb_reuse_record_round_trip():
     assert r0["embeddings"]["content_embedding"] == [1.0, 0.0]
     assert r0["sparse_weights"] == {"tok": 1.0}  # float-coerced
     assert recs["text 1"]["sparse_weights"] is None
+
+
+# ── swarm scope-set leakage gate (in-process, no services) ───────────────────
+#
+# Three scopes in one store: agent Alice's private scope, the swarm's shared
+# scope, and agent Bob's private scope. Every document carries the SAME keyword
+# (the cross-scope graph-sibling leak path) and near-identical content. A read
+# with ["alice", "shared"] must see both of those scopes and NEVER Bob's —
+# across every chunk-surfacing read and the full search pipeline.
+
+ALICE, SHARED, BOB = "swarm:alice", "swarm:shared", "swarm:bob"
+
+
+def _vec(seed: float) -> list[float]:
+    import math
+
+    return [math.cos(seed), math.sin(seed)]
+
+
+def _scope_rows(doc_id: str, scope: str, seed: float):
+    return [
+        {
+            "id": f"{doc_id}:0", "seq": 0, "text": f"note from {scope}",
+            "summary": "s", "keywords": ["shared-topic"],
+            "embeddings": {"content_embedding": _vec(seed)},
+            "sparse_weights": None, "near_dup_of": None,
+            "tenant_id": scope, "context": "",
+        }
+    ]
+
+
+async def _scoped_store():
+    store = _store()
+    await store.save_document("da", "A", ["s"], _scope_rows("da", ALICE, 0.0))
+    await store.save_document("ds", "S", ["s"], _scope_rows("ds", SHARED, 0.1))
+    await store.save_document("db", "B", ["s"], _scope_rows("db", BOB, 0.2))
+    return store
+
+
+async def test_engramdb_scope_set_vector_and_fulltext_reads():
+    from app.channels import resolve_vector_channels
+    from app.config import get_settings
+
+    store = await _scoped_store()
+    content = resolve_vector_channels(get_settings())[0]
+    read_set = [ALICE, SHARED]
+
+    hits = await store.vector_search(content, _vec(0.0), 10, read_set)
+    got = {h["tenant_id"] for h in hits}
+    assert got == {ALICE, SHARED}  # both readable scopes, never Bob's
+
+    ft = await store.fulltext_search("note", 10, read_set)
+    assert {h["tenant_id"] for h in ft} == {ALICE, SHARED}
+
+    near = await store.nearest_chunks(_vec(0.0), 10, -1.0, tenant_id=read_set)
+    assert {n["id"] for n in near} == {"da:0", "ds:0"}
+
+    # back-compat: a bare string is exactly the old single-tenant read
+    solo = await store.vector_search(content, _vec(0.0), 10, ALICE)
+    assert {h["tenant_id"] for h in solo} == {ALICE}
+    # unscoped sees everything (proves the gate above is real filtering)
+    all_hits = await store.vector_search(content, _vec(0.0), 10)
+    assert {h["tenant_id"] for h in all_hits} == {ALICE, SHARED, BOB}
+
+
+async def test_engramdb_scope_set_full_pipeline_and_sibling_gate(monkeypatch):
+    from app import rerank as rerank_mod, search as search_mod
+
+    store = await _scoped_store()
+
+    # the shared keyword makes Bob's chunk a graph sibling of Alice's seed —
+    # reachable, so only the search-layer scope gate keeps it out of the pool
+    sibs = await store.fetch_siblings(["da:0"], 10, 3)
+    assert any(s.get("tenant_id") == BOB for s in sibs)  # leak IS reachable
+
+    async def fake_embed_text(client, text):
+        return _vec(0.0)
+
+    async def fake_rerank(client, query, texts):
+        return [1.0 / (i + 1) for i in range(len(texts))]
+
+    monkeypatch.setattr(search_mod, "embed_text", fake_embed_text)
+    monkeypatch.setitem(rerank_mod.RERANKERS._items, "http", fake_rerank)
+    tune = {"hyde_enabled": False, "autocut_enabled": False, "final_top_k": 20}
+
+    results = await search_mod.search(
+        store, None, "note", tenant_id=[ALICE, SHARED], tuning=tune
+    )
+    assert results
+    seen = {r.chunk_id for r in results}
+    assert "db:0" not in seen  # 0% leakage: Bob's scope never surfaces
+    assert {"da:0", "ds:0"} <= seen  # both readable scopes DO surface
