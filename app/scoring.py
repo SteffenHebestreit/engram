@@ -1,4 +1,38 @@
+import re
+
 import numpy as np
+
+_NUM_RE = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _numbers(text: str) -> list[float]:
+    """All numeric tokens in a text, normalized (thousands separators stripped)
+    and sorted — the comparable numeric fingerprint of a chunk."""
+    out = []
+    for tok in _NUM_RE.findall(text):
+        try:
+            out.append(float(tok.replace(",", "")))
+        except ValueError:
+            continue
+    return sorted(out)
+
+
+def numeric_conflict(a: str, b: str) -> bool:
+    """Whether two near-identical texts disagree numerically.
+
+    The near-dup contradiction hazard: "revenue was $100M" and "revenue was $0M"
+    sit ~0.95 cosine apart, so the dedup write-path links them — but they are
+    contradictions, not duplicates, and collapsing them hides one side of a
+    factual disagreement. Two texts conflict when their numeric fingerprints
+    differ (including one having numbers the other lacks). No numbers on either
+    side = no conflict detectable here. Deliberately no-LLM and conservative in
+    the safe direction: a false positive keeps one extra candidate in the pool;
+    a false negative hides a fact.
+    """
+    na, nb = _numbers(a), _numbers(b)
+    if not na and not nb:
+        return False
+    return na != nb
 
 
 def dbsf_normalize(scores: list[float]) -> list[float]:

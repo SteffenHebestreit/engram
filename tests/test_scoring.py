@@ -2,12 +2,29 @@ import math
 
 from app.scoring import (
     median_proximity_scores,
+    numeric_conflict,
     recency_blend,
     recency_decay,
     retrieval_confidence,
     sparse_dot,
     sparse_scores,
 )
+
+
+def test_numeric_conflict_detects_contradicting_figures():
+    assert numeric_conflict("revenue was $100M", "revenue was $0M")
+    assert numeric_conflict("deadline is May 5", "deadline is May 12")
+    assert numeric_conflict("costs 40 dollars", "costs nothing")  # asymmetric
+
+
+def test_numeric_conflict_ignores_formatting_and_order():
+    assert not numeric_conflict("was $1,000M", "was $1000M")  # thousands sep
+    assert not numeric_conflict("items 3 and 7", "items 7 and 3")  # order-free
+    assert not numeric_conflict("pi is 3.14", "pi is 3.14")
+
+
+def test_numeric_conflict_no_numbers_is_no_conflict():
+    assert not numeric_conflict("the cat sat", "the cat sat down")
 
 
 def test_retrieval_confidence_clear_winner_vs_ambiguous():

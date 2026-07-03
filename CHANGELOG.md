@@ -6,6 +6,16 @@ All notable changes to **engram**. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- **Near-dup contradiction guard (memory correctness).** `_collapse_near_dups`
+  no longer hides a near-duplicate whose NUMBERS disagree with the kept
+  representative: ">=0.95 cosine" catches "$100M" vs "$0M" texts that are
+  contradictions, not duplicates, and collapsing them silently buried one side
+  of a factual disagreement. The guard (`scoring.numeric_conflict`) is no-LLM —
+  a normalized numeric-fingerprint comparison (thousands separators stripped,
+  order-free, asymmetric presence counts as disagreement) — and conservative in
+  the safe direction: a false positive keeps one extra pool candidate for the
+  reranker to order; a false negative would hide a fact. True paraphrase dups
+  (same figures, different formatting) still collapse exactly as before.
 - **Swarm scope-sets: multi-scope reads over the tenant seam (B3).** A search's
   `tenant_id` now also accepts a LIST of scopes readable together — e.g. an
   agent's private scope plus its swarm's shared scope,

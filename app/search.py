@@ -24,6 +24,7 @@ from .scoring import (
     autocut,
     median_proximity_scores,
     mmr_select,
+    numeric_conflict,
     recency_blend,
     recency_decay,
     sparse_scores,
@@ -340,7 +341,13 @@ async def _collapse_near_dups(store: "Store", pool: list[dict]) -> list[dict]:
     representative each (the best-retrieved member), so re-ingested paraphrases
     don't crowd out distinct chunks. Non-destructive — the dropped members still
     exist in the store; they're just not surfaced twice in one result set. The
-    surviving representative records its canonical link in `near_dup_of`."""
+    surviving representative records its canonical link in `near_dup_of`.
+
+    Contradiction guard: a member whose NUMBERS disagree with the kept
+    representative is not collapsed away — ">=0.95 cosine" catches "$100M" vs
+    "$0M" texts that are contradictions, not duplicates, and hiding one side of
+    a factual disagreement is a memory-correctness bug. Keeping both merely
+    costs a pool slot (the reranker orders them)."""
     links = await store.get_near_dup_links([c["id"] for c in pool])
     if not links:
         return pool
@@ -353,14 +360,20 @@ async def _collapse_near_dups(store: "Store", pool: list[dict]) -> list[dict]:
             cid = links[cid]
         return cid
 
-    best: dict[str, dict] = {}
+    groups: dict[str, list[dict]] = {}
     for cand in pool:
         cand["near_dup_of"] = links.get(cand["id"])
-        key = canonical(cand["id"])
-        current = best.get(key)
-        if current is None or cand["retrieval_score"] > current["retrieval_score"]:
-            best[key] = cand
-    return list(best.values())
+        groups.setdefault(canonical(cand["id"]), []).append(cand)
+
+    out: list[dict] = []
+    for members in groups.values():
+        members.sort(key=lambda c: c["retrieval_score"], reverse=True)
+        kept = [members[0]]
+        for m in members[1:]:
+            if numeric_conflict(m.get("text") or "", members[0].get("text") or ""):
+                kept.append(m)  # numeric contradiction — surface both sides
+        out.extend(kept)
+    return out
 
 
 async def _sparse_pool_scores(

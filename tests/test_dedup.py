@@ -50,6 +50,39 @@ async def test_collapse_follows_chains_without_looping():
     assert {c["id"] for c in out} == {"b"}  # whole chain collapses; best (b) kept
 
 
+async def test_collapse_blocked_when_numbers_contradict():
+    # THE HAZARD: near-identical texts with different figures sit >=0.95 cosine
+    # apart, so the write-path links them — but they contradict, and collapsing
+    # would hide one side of a factual disagreement.
+    pool = [
+        {"id": "a", "retrieval_score": 0.9, "text": "Q3 revenue was $100M."},
+        {"id": "b", "retrieval_score": 0.5, "text": "Q3 revenue was $0M."},
+    ]
+    out = await search_mod._collapse_near_dups(_LinkStore({"b": "a"}), pool)
+    assert {c["id"] for c in out} == {"a", "b"}  # both sides survive
+
+
+async def test_collapse_still_works_for_true_duplicates():
+    # identical numbers (incl. formatting differences) = a true dup -> collapse
+    pool = [
+        {"id": "a", "retrieval_score": 0.9, "text": "Revenue was $1,000M in Q3."},
+        {"id": "b", "retrieval_score": 0.5, "text": "In Q3 revenue was $1000M."},
+    ]
+    out = await search_mod._collapse_near_dups(_LinkStore({"b": "a"}), pool)
+    assert {c["id"] for c in out} == {"a"}  # paraphrase collapses as before
+
+
+async def test_collapse_blocked_when_one_side_lacks_the_number():
+    # asymmetric numbers are also a material difference — one text asserts a
+    # figure the other doesn't carry; hiding either loses information
+    pool = [
+        {"id": "a", "retrieval_score": 0.9, "text": "The deadline moved to May 5."},
+        {"id": "b", "retrieval_score": 0.5, "text": "The deadline moved."},
+    ]
+    out = await search_mod._collapse_near_dups(_LinkStore({"b": "a"}), pool)
+    assert {c["id"] for c in out} == {"a", "b"}
+
+
 class _DedupIngestStore:
     """Ingest stand-in: no prior version; one near-dup hit for any vector."""
 
