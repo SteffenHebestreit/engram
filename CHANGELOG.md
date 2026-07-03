@@ -6,6 +6,19 @@ All notable changes to **engram**. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- **Document supersession / invalidation — bi-temporal stage 1 (deterministic).**
+  `POST /documents/{id}/invalidate` (and the MCP `invalidate_document` tool) marks
+  a document superseded WITHOUT deleting it: the data stays stored for audit, but
+  default-valid searches drop its chunks from the candidate pool (one batched
+  `invalidated_documents` read per search, covering direct hits, graph siblings
+  and memory-boost injections). `include_invalidated: true` (search-tunable)
+  restores them for audit reads; a full re-ingest of the same id reinstates the
+  document (a new version is a new assertion). This is the agent-memory
+  supersession write ("this fact is no longer valid") — the deterministic half
+  only. The LLM-driven contradiction detector (auto-invalidation) remains gated
+  on a measured supersession precision/recall eval, because a false invalidation
+  silently hides a still-valid fact. Custom Store implementations without the new
+  methods keep working (the read is duck-typed; they just never filter).
 - **Near-dup contradiction guard (memory correctness).** `_collapse_near_dups`
   no longer hides a near-duplicate whose NUMBERS disagree with the kept
   representative: ">=0.95 cosine" catches "$100M" vs "$0M" texts that are

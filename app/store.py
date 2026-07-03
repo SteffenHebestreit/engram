@@ -145,6 +145,23 @@ class Store(Protocol):
         so a backend that can't supply ages returns `{}`."""
         ...
 
+    async def invalidate_document(self, doc_id: str) -> bool:
+        """Mark a document as superseded/invalidated (bi-temporal stage 1).
+
+        Non-destructive: the document and its chunks stay stored (audit trail),
+        but default-valid reads drop them from the candidate pool. A full
+        re-ingest of the id (delete + save) reinstates it — a new version is a
+        new assertion. Returns False when no such document (or the backend
+        doesn't support invalidation)."""
+        return False
+
+    async def invalidated_documents(self, doc_ids: list[str]) -> set[str]:
+        """The subset of `doc_ids` currently marked invalidated. Read once per
+        search over the candidate pool (like near-dup links / recency) so
+        default-valid reads can drop superseded documents; a backend without
+        invalidation support simply returns an empty set."""
+        return set()
+
     async def record_feedback(
         self,
         query: str,

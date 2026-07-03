@@ -364,6 +364,20 @@ class EngramDBStore:
         if doc and source not in doc["sources"]:
             doc["sources"].append(source)
 
+    async def invalidate_document(self, doc_id: str) -> bool:
+        # bi-temporal stage 1: non-destructive supersession marker; a full
+        # re-ingest (delete + save) creates a fresh doc entry and so reinstates
+        doc = self._docs.get(doc_id)
+        if doc is None:
+            return False
+        doc["invalidated_at"] = time.time()  # snapshot-persisted on close()
+        return True
+
+    async def invalidated_documents(self, doc_ids: list[str]) -> set[str]:
+        return {
+            d for d in doc_ids if self._docs.get(d, {}).get("invalidated_at")
+        }
+
     async def remove_document_source(
         self, doc_id: str, source: str
     ) -> dict[str, Any] | None:

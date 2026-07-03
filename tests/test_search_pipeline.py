@@ -89,12 +89,16 @@ def patched(monkeypatch):
     async def fake_rerank(client, query, texts):
         return [RERANK_SCORES[t] for t in texts]
 
+    async def fake_invalidated(driver, doc_ids):
+        return set()  # nothing superseded in the base fixture
+
     monkeypatch.setattr(search_mod, "embed_text", fake_embed_text)
     monkeypatch.setitem(rerank_mod.RERANKERS._items, "http", fake_rerank)
     monkeypatch.setattr(graph,"vector_search", fake_vector_search)
     monkeypatch.setattr(graph,"fulltext_search", fake_fulltext_search)
     monkeypatch.setattr(graph,"fetch_siblings", fake_fetch_siblings)
     monkeypatch.setattr(graph,"ppr_proximity", fake_ppr)
+    monkeypatch.setattr(graph,"invalidated_documents", fake_invalidated)
     return settings
 
 

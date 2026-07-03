@@ -333,6 +333,7 @@ document's current `sources`.
 | `POST /documents` | ingest: chunk → metadata (keywords + summary, no LLM by default) → 3× embed → graph |
 | `GET /documents` | list what's in the library |
 | `DELETE /documents/{id}` | forget a document: every chunk, its edges, and orphaned keywords |
+| `POST /documents/{id}/invalidate` | mark a document superseded (non-destructive): default searches stop surfacing it; re-ingest reinstates |
 | `POST /search` | the full nine-step pipeline above |
 | `POST /graph/entities` | load typed domain entity nodes (key + properties) |
 | `POST /graph/relations` | load typed relations between entity nodes |

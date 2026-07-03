@@ -84,6 +84,15 @@ async def proxy_mark_used(
         return resp.json()
 
 
+async def proxy_invalidate_document(document_id: str) -> dict:
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        resp = await client.post(
+            f"{ENGRAM_API_BASE}/documents/{document_id}/invalidate"
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
 def build_server():
     """Construct the FastMCP server (imports `mcp`; install requirements-mcp.txt)."""
     from mcp.server.fastmcp import FastMCP
@@ -139,6 +148,15 @@ def build_server():
         chunk_ids from `search` results you actually used. engram records the
         positives to learn which retrievals matter — improving future ranking."""
         return await proxy_mark_used(query, used_chunk_ids, query_id)
+
+    @server.tool()
+    async def invalidate_document(document_id: str) -> dict:
+        """Mark a document as superseded/no longer valid (the memory supersession
+        write). Use when you learn a stored fact is outdated — e.g. a newer
+        document contradicts it. Non-destructive: the document stays stored for
+        audit, but searches stop surfacing it by default. Re-ingesting the same
+        document id reinstates it."""
+        return await proxy_invalidate_document(document_id)
 
     return server
 

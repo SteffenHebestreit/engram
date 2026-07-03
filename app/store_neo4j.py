@@ -123,6 +123,12 @@ class Neo4jStore:
             self._driver, embedding, k, min_sim, exclude_doc_id, tenant_id
         )
 
+    async def invalidate_document(self, doc_id: str) -> bool:
+        return await graph.invalidate_document(self._driver, doc_id)
+
+    async def invalidated_documents(self, doc_ids: list[str]) -> set[str]:
+        return await graph.invalidated_documents(self._driver, doc_ids)
+
     async def get_near_dup_links(self, chunk_ids: list[str]) -> dict[str, str]:
         return await graph.get_near_dup_links(self._driver, chunk_ids)
 

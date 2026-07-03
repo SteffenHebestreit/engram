@@ -529,6 +529,36 @@ async def remove_document_source(
     return removal_deleted(deleted_chunks)
 
 
+async def invalidate_document(driver: AsyncDriver, doc_id: str) -> bool:
+    """Mark a document superseded (bi-temporal stage 1) — non-destructive; the
+    node and its chunks stay stored, default-valid reads drop them. A full
+    re-ingest (delete + save) creates a fresh node and so reinstates."""
+    async with driver.session() as session:
+        result = await session.run(
+            "MATCH (d:Document {id: $id}) SET d.invalidated_at = datetime() "
+            "RETURN d.id AS id",
+            id=doc_id,
+        )
+        return await result.single(strict=False) is not None
+
+
+async def invalidated_documents(
+    driver: AsyncDriver, doc_ids: list[str]
+) -> set[str]:
+    if not doc_ids:
+        return set()
+    async with driver.session() as session:
+        result = await session.run(
+            """
+            MATCH (d:Document)
+            WHERE d.id IN $ids AND d.invalidated_at IS NOT NULL
+            RETURN d.id AS id
+            """,
+            ids=doc_ids,
+        )
+        return {record["id"] async for record in result}
+
+
 async def list_documents(driver: AsyncDriver) -> list[dict[str, Any]]:
     async with driver.session() as session:
         result = await session.run(

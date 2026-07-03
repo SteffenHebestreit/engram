@@ -231,6 +231,12 @@ class Settings(BaseSettings):
     # extraction + embedding (identical text => identical metadata/vectors)
     reuse_unchanged_chunks: bool = True
 
+    # bi-temporal stage 1 (default-valid reads): search drops chunks of documents
+    # explicitly marked superseded via POST /documents/{id}/invalidate (or the MCP
+    # invalidate_document tool) — non-destructively, the data stays stored. Set
+    # True (tunable per request) to include invalidated documents for audit reads.
+    include_invalidated: bool = False
+
     # multi-tenant retrieval: when a /search (or ingest) supplies a tenant_id,
     # every chunk-surfacing read is filtered to it (0% cross-tenant leakage). The
     # vector indexes return their top-k BEFORE the tenant filter, so a filtered
@@ -381,6 +387,7 @@ SEARCH_TUNABLE_FIELDS: frozenset[str] = frozenset(
         "sparse_enabled",
         "sparse_weight",
         "dedup_enabled",
+        "include_invalidated",
         "rerank_top_k",
         "final_top_k",
         "recency_enabled",

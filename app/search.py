@@ -178,6 +178,19 @@ async def search(
 
     pool = list(candidates.values())
 
+    # bi-temporal stage 1 (default-valid reads): drop chunks of explicitly
+    # invalidated/superseded documents from the pool — one batched read over the
+    # pool's doc ids, covering direct hits and graph siblings alike. Nothing is
+    # deleted (audit trail intact); include_invalidated=True (tunable) restores
+    # them for audit-style reads. No-op for corpora that never invalidate.
+    # getattr: a custom Store predating this method keeps working (never filters).
+    invalidated: set[str] = set()
+    invalidated_read = getattr(store, "invalidated_documents", None)
+    if not settings.include_invalidated and invalidated_read is not None:
+        invalidated = await invalidated_read(sorted({c["doc_id"] for c in pool}))
+        if invalidated:
+            pool = [c for c in pool if c["doc_id"] not in invalidated]
+
     # memory write-path (M1): collapse near-duplicate clusters so a re-ingested
     # paraphrase flood can't crowd distinct material out of the shortlist. Opt-in;
     # non-destructive (the duplicate chunks still exist, just not surfaced twice).
@@ -230,6 +243,12 @@ async def search(
             tenant_id,
         )
         in_shortlist = {c["id"] for c in shortlist}
+        # memory hits bypass the pool, so apply the same default-valid gate here
+        # (a superseded doc must not resurface via remembered usage)
+        mem_docs = {h["doc_id"] for h in mem_hits} - invalidated
+        if mem_docs and not settings.include_invalidated and invalidated_read:
+            mem_docs -= await invalidated_read(sorted(mem_docs))
+        mem_hits = [h for h in mem_hits if h["doc_id"] in mem_docs]
         for hit in mem_hits:
             if hit["id"] in in_shortlist:
                 # already shortlisted — just credit the memory provenance + score

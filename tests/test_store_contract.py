@@ -219,6 +219,43 @@ async def test_engramdb_scope_set_vector_and_fulltext_reads():
     assert {h["tenant_id"] for h in all_hits} == {ALICE, SHARED, BOB}
 
 
+async def test_engramdb_invalidate_document_default_valid_reads(monkeypatch):
+    from app import rerank as rerank_mod, search as search_mod
+
+    store = await _scoped_store()  # docs: da (alice), ds (shared), db (bob)
+
+    # unknown doc -> False; known doc -> True and reported invalidated
+    assert not await store.invalidate_document("nope")
+    assert await store.invalidate_document("ds")
+    assert await store.invalidated_documents(["da", "ds", "db"]) == {"ds"}
+    assert await store.invalidated_documents([]) == set()
+
+    async def fake_embed_text(client, text):
+        return _vec(0.0)
+
+    async def fake_rerank(client, query, texts):
+        return [1.0 / (i + 1) for i in range(len(texts))]
+
+    monkeypatch.setattr(search_mod, "embed_text", fake_embed_text)
+    monkeypatch.setitem(rerank_mod.RERANKERS._items, "http", fake_rerank)
+    tune = {"hyde_enabled": False, "autocut_enabled": False, "final_top_k": 20}
+
+    # default-valid: the superseded document's chunks stop surfacing...
+    results = await search_mod.search(store, None, "note", tuning=tune)
+    assert results and "ds:0" not in {r.chunk_id for r in results}
+    # ...but nothing was deleted, and audit reads can still see them
+    assert await store.get_document("ds") is not None
+    audit = await search_mod.search(
+        store, None, "note", tuning={**tune, "include_invalidated": True}
+    )
+    assert "ds:0" in {r.chunk_id for r in audit}
+    # re-ingest (delete + save) reinstates: a new version is a new assertion
+    await store.delete_document("ds")
+    await store.save_document("ds", "S", ["s"], _scope_rows("ds", SHARED, 0.1))
+    again = await search_mod.search(store, None, "note", tuning=tune)
+    assert "ds:0" in {r.chunk_id for r in again}
+
+
 async def test_engramdb_scope_set_full_pipeline_and_sibling_gate(monkeypatch):
     from app import rerank as rerank_mod, search as search_mod
 

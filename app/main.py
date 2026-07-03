@@ -112,6 +112,19 @@ async def delete_document(doc_id: str, source: str | None = Query(None)):
     )
 
 
+@app.post("/documents/{doc_id}/invalidate")
+async def invalidate_document_endpoint(doc_id: str):
+    """Mark a document superseded/invalid (bi-temporal stage 1, the agent-memory
+    supersession write). Non-destructive: the document and its chunks stay stored
+    (audit trail), but default-valid searches stop surfacing them — pass tuning
+    `{"include_invalidated": true}` to read them back. A full re-ingest of the
+    same id reinstates the document (a new version is a new assertion)."""
+    ok = await app.state.store.invalidate_document(doc_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="document not found")
+    return {"document_id": doc_id, "invalidated": True}
+
+
 @app.post("/graph/entities", response_model=GraphWriteResponse)
 async def upsert_entities_endpoint(req: EntityUpsertRequest):
     """Load typed domain entity nodes (key + properties) into the graph."""

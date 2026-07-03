@@ -175,6 +175,12 @@ class PgvectorStore:
             await conn.execute(
                 "ALTER TABLE chunks ADD COLUMN IF NOT EXISTS tenant_id TEXT"
             )
+            # bi-temporal stage 1: non-destructive supersession marker on the
+            # document (NULL = valid; default-valid reads drop invalidated docs)
+            await conn.execute(
+                "ALTER TABLE documents "
+                "ADD COLUMN IF NOT EXISTS invalidated_at TIMESTAMPTZ"
+            )
             # Contextual Retrieval: the doc-situating context, plus a separate
             # generated tsvector for contextual BM25. Additive (a generated column
             # can be ADDed and back-computes for existing rows), so non-contextual
@@ -363,6 +369,27 @@ class PgvectorStore:
                 """,
                 (source, doc_id, source),
             )
+
+    async def invalidate_document(self, doc_id: str) -> bool:
+        # bi-temporal stage 1: non-destructive supersession marker; a full
+        # re-ingest (delete + save) inserts a fresh row and so reinstates
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "UPDATE documents SET invalidated_at = now() WHERE id = %s",
+                (doc_id,),
+            )
+            return cur.rowcount > 0
+
+    async def invalidated_documents(self, doc_ids: list[str]) -> set[str]:
+        if not doc_ids:
+            return set()
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id FROM documents "
+                "WHERE id = ANY(%s) AND invalidated_at IS NOT NULL",
+                (doc_ids,),
+            )
+            return {r[0] for r in await cur.fetchall()}
 
     async def remove_document_source(
         self, doc_id: str, source: str
