@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Protocol
 
@@ -8,6 +9,8 @@ import httpx
 
 from .config import get_settings
 from .registry import Registry
+
+log = logging.getLogger(__name__)
 
 _EXTRACTION_SYSTEM_PROMPT = """\
 You extract metadata from text chunks for a retrieval system.
@@ -180,7 +183,17 @@ async def extract_metadata(client: httpx.AsyncClient, chunk: str) -> ExtractionR
     # {"enable_thinking": false}} on vLLM, {"reasoning_effort": "none"} on
     # Ollama/LM Studio) merged at the top level; empty by default.
     if settings.extraction_extra_body:
-        body.update(settings.extraction_extra_body)
+        # extra_body is a top-level merge, so a stray reserved key would clobber the
+        # request envelope — most dangerously `messages` (would hijack the prompt) or
+        # `response_format` (would undo the JSON/schema mode). Drop those, keep the rest.
+        reserved = {"model", "messages", "response_format", "stream"}
+        extra = {
+            k: v for k, v in settings.extraction_extra_body.items() if k not in reserved
+        }
+        dropped = set(settings.extraction_extra_body) - set(extra)
+        if dropped:
+            log.warning("EXTRACTION_EXTRA_BODY: ignoring reserved keys %s", sorted(dropped))
+        body.update(extra)
 
     headers = {}
     if api_key:

@@ -134,6 +134,44 @@ async def test_extract_metadata_json_schema_and_extra_body(monkeypatch):
     assert body["reasoning_effort"] == "none"  # extra_body merged at the top level
 
 
+def test_extraction_response_format_branches():
+    from app.llm import _extraction_response_format
+
+    assert _extraction_response_format(Settings())["type"] == "json_object"  # inherit json_mode
+    assert _extraction_response_format(Settings(llm_json_mode=False)) is None
+    assert _extraction_response_format(
+        Settings(extraction_response_format="json_schema")
+    )["type"] == "json_schema"
+    assert _extraction_response_format(
+        Settings(extraction_response_format="json_object")
+    ) == {"type": "json_object"}
+    assert _extraction_response_format(Settings(extraction_response_format="text")) is None
+    assert _extraction_response_format(Settings(extraction_response_format="none")) is None
+
+
+async def test_extraction_extra_body_drops_reserved_keys(monkeypatch):
+    from app import llm as llm_mod
+
+    monkeypatch.setattr(
+        llm_mod, "get_settings",
+        lambda: Settings(
+            llm_api_base="http://x/v1", llm_model="m",
+            extraction_extra_body={
+                "reasoning_effort": "none",
+                "messages": [{"role": "user", "content": "HIJACK"}],  # must be ignored
+                "model": "evil-model",  # must be ignored
+            },
+        ),
+    )
+    client = _FakeClient()
+    await extract_metadata(client, "a reasonably long chunk of text to extract")
+    body = client.calls[0]["json"]
+    assert body["reasoning_effort"] == "none"  # safe key merged
+    assert body["model"] == "m"  # reserved `model` not clobbered
+    # the real prompt survived — `messages` from extra_body was dropped
+    assert body["messages"][-1]["content"] == "a reasonably long chunk of text to extract"
+
+
 async def test_extract_metadata_prefers_separate_extraction_endpoint(monkeypatch):
     from app import llm as llm_mod
 
