@@ -26,8 +26,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from . import graph  # reused: schema_signature() is backend-neutral
 from .channels import resolve_vector_channels
+from .schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
 from .store import STORES
 
 if TYPE_CHECKING:
@@ -41,12 +41,6 @@ _IDENTIFIER_RE = re.compile(r"[^A-Za-z0-9_]")
 # columns every candidate-producing read returns, matching the Neo4j backend
 # (content_embedding is the canonical geometry vector for median/MMR)
 _CHUNK_COLS = "id, doc_id, text, summary, keywords, content_embedding"
-
-_SCHEMA_MISMATCH_MSG = (
-    "vector schema signature mismatch: the existing tables were built for a "
-    "different embedding model, dimension, or channel set. Re-ingest after "
-    "wiping the store, or set SCHEMA_GUARD_MODE=warn/off to override."
-)
 
 
 def _safe_column(value: str) -> str:
@@ -116,7 +110,7 @@ class PgvectorStore:
         async with self._pool.connection() as conn:
             # schema guard: refuse/warn when the embedding model/dim/channel set
             # changed under existing data (same signature logic as Neo4j)
-            current_sig = graph.schema_signature(settings)
+            current_sig = schema_signature(settings)
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
                 await cur.execute(
@@ -131,10 +125,8 @@ class PgvectorStore:
                 )
                 row = await cur.fetchone()
             stored_sig = row["signature"] if row else None
-            if stored_sig is not None and stored_sig != current_sig:
-                if settings.schema_guard_mode == "error":
-                    raise RuntimeError(_SCHEMA_MISMATCH_MSG)
-                log.warning(_SCHEMA_MISMATCH_MSG)
+            if schema_guard_decision(stored_sig, current_sig, settings.schema_guard_mode):
+                log.warning(SCHEMA_MISMATCH_MSG)
 
             await conn.execute(
                 """

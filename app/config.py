@@ -196,6 +196,12 @@ class Settings(BaseSettings):
     # one-sentence summary + keywords per chunk (one /chat/completions call per
     # fresh chunk — the ingest bottleneck it replaced). "none" = no metadata at
     # all (pair with content-only channels for the naive-baseline cost).
+    # NOTE: this is effectively a FRESH-STORE flag. Switching it mid-corpus mixes
+    # provenance in the summary/keywords vector channels (yake lead-sentence vs an
+    # LLM gist vs empty embed to different points), so change it before the first
+    # ingest or re-ingest the corpus. It is deliberately NOT in the schema
+    # signature: the default itself changed (default->yake), so guarding on it
+    # would trip every existing store on upgrade even when nothing was switched.
     metadata_extractor: str = "yake"
 
     # Contextual Retrieval (Anthropic): at ingest, an LLM writes a short

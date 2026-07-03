@@ -1,4 +1,3 @@
-import hashlib
 import json
 import logging
 import re
@@ -9,6 +8,7 @@ from neo4j import AsyncDriver, AsyncGraphDatabase
 from .channels import resolve_vector_channels
 from .config import get_settings
 from .profiles import resolve_profile
+from .schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
 
 log = logging.getLogger(__name__)
 
@@ -20,15 +20,8 @@ PPR_GRAPH = "engram_ppr"
 # in-memory GDS projection used for Leiden community detection
 COMMUNITY_GRAPH = "engram_community"
 
-# marker node holding the index schema signature (see schema_signature)
+# marker node holding the index schema signature (see app/schema.py)
 SCHEMA_META_ID = "schema"
-
-_SCHEMA_MISMATCH_MSG = (
-    "vector index schema signature mismatch: the existing indexes were built "
-    "for a different embedding model, dimension, or channel set. Re-ingest "
-    "after wiping the store (e.g. docker compose down -v), or set "
-    "SCHEMA_GUARD_MODE=warn/off to override."
-)
 
 # None = not yet probed; probed once per process, since the plugin set only
 # changes with a database restart
@@ -51,50 +44,6 @@ def create_driver() -> AsyncDriver:
     return AsyncGraphDatabase.driver(
         settings.neo4j_uri, auth=(settings.neo4j_user, settings.neo4j_password)
     )
-
-
-def schema_signature(settings: Any) -> str:
-    """Stable hash of the config that the vector indexes were built against.
-
-    Covers the embedding model + dimension and the (index, property) of each
-    channel. A change here means existing indexes no longer match how new
-    content would be embedded/stored, so serving against them silently returns
-    wrong results.
-    """
-    payload = {
-        "embedding_model": settings.embedding_model,
-        "embedding_dim": int(settings.embedding_dim),
-        "similarity": "cosine",
-        "channels": sorted(
-            (c.index, c.embedding_prop) for c in resolve_vector_channels(settings)
-        ),
-    }
-    # the passage-side instruction changes the stored geometry, so a change must
-    # invalidate existing indexes (the query side is query-time only). Added only
-    # when set, so turning the default-empty case on/off stays backward-compatible
-    # — an existing store's signature is unchanged until a passage instruction is
-    # actually configured.
-    if settings.passage_instruction:
-        payload["passage_instruction"] = settings.passage_instruction
-    # Contextual Retrieval prepends an LLM-written context to each chunk before
-    # embedding, so the stored content vectors differ; toggling it must invalidate
-    # existing indexes. Added only when enabled, so the default case is unchanged.
-    if getattr(settings, "contextual_retrieval_enabled", False):
-        payload["contextual_retrieval"] = True
-    raw = json.dumps(payload, sort_keys=True)
-    return hashlib.sha256(raw.encode()).hexdigest()
-
-
-def _schema_guard_decision(
-    stored: str | None, current: str, mode: str
-) -> str | None:
-    """Resolve the startup guard. Returns None when fine (first run or match),
-    "warn"/"off" on an overridden mismatch, and raises in "error" mode."""
-    if stored is None or stored == current:
-        return None
-    if mode == "error":
-        raise RuntimeError(_SCHEMA_MISMATCH_MSG)
-    return "warn" if mode == "warn" else "off"
 
 
 async def _read_schema_signature(driver: AsyncDriver) -> str | None:
@@ -124,8 +73,8 @@ async def init_schema(driver: AsyncDriver) -> None:
     # embedding model / dimension / channel set before serving stale results
     current_sig = schema_signature(settings)
     stored_sig = await _read_schema_signature(driver)
-    if _schema_guard_decision(stored_sig, current_sig, settings.schema_guard_mode):
-        log.warning(_SCHEMA_MISMATCH_MSG)
+    if schema_guard_decision(stored_sig, current_sig, settings.schema_guard_mode):
+        log.warning(SCHEMA_MISMATCH_MSG)
 
     constraints = [
         "CREATE CONSTRAINT chunk_id IF NOT EXISTS FOR (c:Chunk) REQUIRE c.id IS UNIQUE",
