@@ -42,6 +42,15 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .store import STORES
+from .store_common import (
+    coerce_sparse_weights,
+    removal_deleted,
+    removal_kept,
+    reuse_chunk_record,
+    should_delete_document,
+    source_removal_outcome,
+    tenant_fetch_k,
+)
 
 try:  # optional ANN index for sub-linear vector search (+ quantization)
     from usearch.index import Index as _UIndex
@@ -71,9 +80,16 @@ def _tokenize(text: str) -> list[str]:
 class EngramDBStore:
     """Embedded vector + lexical + native-graph store (the engram Store protocol)."""
 
-    def __init__(self, path: str | None = None, quantization: str = "f32") -> None:
+    def __init__(
+        self,
+        path: str | None = None,
+        quantization: str = "f32",
+        tenant_overfetch: int = 8,
+    ) -> None:
         self._path = Path(path) if path else None
         self._quant = quantization or "f32"  # f32 | f16 | i8 | b1 (usearch dtype)
+        # ANN over-fetch multiple for tenant-filtered queries (see tenant_fetch_k)
+        self._tenant_overfetch = tenant_overfetch
         # documents: id -> {title, sources, created_at}
         self._docs: dict[str, dict[str, Any]] = {}
         # chunks: id -> full chunk record (text/summary/keywords/embeddings/...)
@@ -263,7 +279,8 @@ class EngramDBStore:
             return out
 
         if "index" in entry:
-            count = min(n, k * 8 if tenant_id is not None else k)
+            # honor TENANT_OVERFETCH like the other backends (was a hardcoded k*8)
+            count = tenant_fetch_k(k, tenant_id, self._tenant_overfetch, cap=n)
             m = entry["index"].search(q, count)
             out = []
             for key, dist in zip(np.atleast_1d(m.keys), np.atleast_1d(m.distances)):
@@ -349,14 +366,15 @@ class EngramDBStore:
         doc = self._docs.get(doc_id)
         if doc is None:
             return None
-        remaining = [s for s in doc["sources"] if s != source]
-        if remaining:
+        # shared reference-counting rule (fixes two drifts vs neo4j/pgvector:
+        # removing a never-present source no longer tears down an already-
+        # unreferenced document, and the keep-case reports deleted_chunks=0)
+        remaining, was_present = source_removal_outcome(doc["sources"], source)
+        if not should_delete_document(remaining, was_present):
             doc["sources"] = remaining
-            return {"deleted": False, "remaining_sources": remaining,
-                    "deleted_chunks": None}
+            return removal_kept(remaining)
         deleted_chunks = self._drop_document(doc_id)
-        return {"deleted": True, "remaining_sources": [],
-                "deleted_chunks": deleted_chunks}
+        return removal_deleted(deleted_chunks)
 
     async def list_documents(self) -> list[dict[str, Any]]:
         out = []
@@ -377,17 +395,17 @@ class EngramDBStore:
         out = []
         for cid in self._doc_chunks.get(doc_id, []):
             rec = self._chunks[cid]
-            out.append({
-                "text": rec["text"],
-                "summary": rec["summary"],
-                "keywords": list(rec["keywords"]),
-                "context": rec.get("context", ""),
-                "embeddings": {
-                    p: rec["embeddings"][p].tolist()
-                    for p in embedding_props if p in rec["embeddings"]
+            out.append(reuse_chunk_record(
+                text=rec["text"],
+                summary=rec["summary"],
+                keywords=list(rec["keywords"]),
+                context=rec.get("context", ""),
+                embedding_props=embedding_props,
+                embeddings={
+                    p: v.tolist() for p, v in rec["embeddings"].items()
                 },
-                "sparse_weights": rec.get("sparse_weights"),
-            })
+                sparse_weights=rec.get("sparse_weights"),
+            ))
         return out
 
     # ── retrieval ────────────────────────────────────────────────────────────
@@ -525,8 +543,9 @@ class EngramDBStore:
         out = {}
         for cid in chunk_ids:
             rec = self._chunks.get(cid)
-            if rec and rec.get("sparse_weights"):
-                out[cid] = {str(k): float(v) for k, v in rec["sparse_weights"].items()}
+            sparse = coerce_sparse_weights(rec.get("sparse_weights")) if rec else None
+            if sparse:
+                out[cid] = sparse
         return out
 
     async def nearest_chunks(
@@ -658,4 +677,5 @@ def _make_engramdb_store(settings: "Settings") -> EngramDBStore:
     return EngramDBStore(
         getattr(settings, "engramdb_path", "") or None,
         getattr(settings, "engramdb_quantization", "f32") or "f32",
+        tenant_overfetch=getattr(settings, "tenant_overfetch", 8),
     )

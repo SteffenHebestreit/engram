@@ -21,7 +21,6 @@ scoring/pipeline code is identical regardless of backend.
 from __future__ import annotations
 
 import logging
-import re
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -29,14 +28,22 @@ import numpy as np
 from .channels import resolve_vector_channels
 from .schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
 from .store import STORES
+from .store_common import (
+    coerce_sparse_weights,
+    removal_deleted,
+    removal_kept,
+    reuse_chunk_record,
+    sanitize_fulltext_query,
+    sanitize_identifier,
+    should_delete_document,
+    source_removal_outcome,
+)
 
 if TYPE_CHECKING:
     from .channels import VectorChannel
     from .config import Settings
 
 log = logging.getLogger(__name__)
-
-_IDENTIFIER_RE = re.compile(r"[^A-Za-z0-9_]")
 
 # columns every candidate-producing read returns, matching the Neo4j backend
 # (content_embedding is the canonical geometry vector for median/MMR)
@@ -45,14 +52,11 @@ _CHUNK_COLS = "id, doc_id, text, summary, keywords, content_embedding"
 
 def _safe_column(value: str) -> str:
     """Whitelist a channel column name (from trusted config) for interpolation."""
-    cleaned = _IDENTIFIER_RE.sub("", value or "")
-    if not cleaned:
-        raise ValueError(f"invalid column name: {value!r}")
-    return cleaned
+    return sanitize_identifier(value, "column name")
 
 
-def _sanitize_fulltext_query(query: str) -> str:
-    return re.sub(r"[^\w\s]", " ", query).strip()
+# shared sanitizer (same whitelist the neo4j backend uses for Lucene input)
+_sanitize_fulltext_query = sanitize_fulltext_query
 
 
 def _row(record: dict[str, Any]) -> dict[str, Any]:
@@ -372,26 +376,18 @@ class PgvectorStore:
                 doc = await cur.fetchone()
                 if doc is None:
                     return None
-                was_present = source in doc["sources"]
-                remaining = [s for s in doc["sources"] if s != source]
+                # shared reference-counting rule (see store_common)
+                remaining, was_present = source_removal_outcome(
+                    doc["sources"], source
+                )
                 await cur.execute(
                     "UPDATE documents SET sources = %s WHERE id = %s",
                     (remaining, doc_id),
                 )
-        # keep the document unless we removed a source it actually had and that
-        # was the last one — don't tear down an already-unreferenced document
-        if remaining or not was_present:
-            return {
-                "deleted": False,
-                "remaining_sources": remaining,
-                "deleted_chunks": 0,
-            }
+        if not should_delete_document(remaining, was_present):
+            return removal_kept(remaining)
         deleted_chunks = await self.delete_document(doc_id)
-        return {
-            "deleted": True,
-            "remaining_sources": [],
-            "deleted_chunks": deleted_chunks,
-        }
+        return removal_deleted(deleted_chunks)
 
     async def list_documents(self) -> list[dict[str, Any]]:
         from psycopg.rows import dict_row
@@ -431,17 +427,16 @@ class PgvectorStore:
             for prop, col in zip(embedding_props, cols):
                 vec = r.get(col)
                 embeddings[prop] = vec.tolist() if hasattr(vec, "tolist") else vec
-            out.append(
-                {
-                    "text": r["text"],
-                    "summary": r["summary"],
-                    "keywords": r["keywords"],
-                    "context": r.get("context") or "",
-                    "embeddings": embeddings,
-                    # JSONB comes back as a dict already
-                    "sparse_weights": r.get("sparse_weights"),
-                }
-            )
+            out.append(reuse_chunk_record(
+                text=r["text"],
+                summary=r["summary"],
+                keywords=r["keywords"],
+                context=r.get("context"),
+                embedding_props=embedding_props,
+                embeddings=embeddings,
+                # JSONB comes back as a dict; the builder float-coerces it
+                sparse_weights=r.get("sparse_weights"),
+            ))
         return out
 
     async def get_sparse_weights(
@@ -459,11 +454,12 @@ class PgvectorStore:
                     (chunk_ids,),
                 )
                 rows = await cur.fetchall()
-        return {
-            r["id"]: {str(k): float(v) for k, v in r["sparse_weights"].items()}
-            for r in rows
-            if r["sparse_weights"]
-        }
+        out = {}
+        for r in rows:
+            sparse = coerce_sparse_weights(r["sparse_weights"])
+            if sparse:
+                out[r["id"]] = sparse
+        return out
 
     async def record_feedback(
         self,

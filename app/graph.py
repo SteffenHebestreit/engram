@@ -1,6 +1,5 @@
 import json
 import logging
-import re
 from typing import Any
 
 from neo4j import AsyncDriver, AsyncGraphDatabase
@@ -33,6 +32,16 @@ from .graph_ppr import (  # noqa: F401 — re-exported names
     ppr_proximity,
 )
 from .schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
+from .store_common import (
+    coerce_sparse_weights,
+    removal_deleted,
+    removal_kept,
+    reuse_chunk_record,
+    sanitize_fulltext_query,
+    sanitize_identifier,
+    should_delete_document,
+    tenant_fetch_k,
+)
 
 log = logging.getLogger(__name__)
 
@@ -41,16 +50,9 @@ FULLTEXT_INDEX = "chunk_fulltext"
 # marker node holding the index schema signature (see app/schema.py)
 SCHEMA_META_ID = "schema"
 
-
-def _loads_sparse(value: Any) -> dict[str, float] | None:
-    """Parse a stored sparse term-weight JSON string back into {token: weight},
-    tolerating nulls / malformed values (sparse is an optional signal)."""
-    if not value:
-        return None
-    try:
-        return {str(k): float(v) for k, v in json.loads(value).items()}
-    except (TypeError, ValueError, AttributeError):
-        return None
+# shared backend-neutral coercion: accepts the JSON string this backend stores
+# (and tolerates nulls/malformed values — sparse is an optional signal)
+_loads_sparse = coerce_sparse_weights
 
 
 def create_driver() -> AsyncDriver:
@@ -252,7 +254,7 @@ async def vector_search(
 
     With `tenant_id`, restricts to that tenant — the ANN returns its top-k before
     the filter, so over-fetch `tenant_overfetch * k` then keep the tenant's k."""
-    fetch_k = k * get_settings().tenant_overfetch if tenant_id else k
+    fetch_k = tenant_fetch_k(k, tenant_id, get_settings().tenant_overfetch)
     async with driver.session() as session:
         result = await session.run(
             """
@@ -290,7 +292,7 @@ async def nearest_chunks(
     content = next(
         (c for c in channels if c.embedding_prop == "content_embedding"), channels[0]
     )
-    fetch_k = k * settings.tenant_overfetch if tenant_id else k
+    fetch_k = tenant_fetch_k(k, tenant_id, settings.tenant_overfetch)
     async with driver.session() as session:
         result = await session.run(
             """
@@ -330,7 +332,7 @@ async def fulltext_search(
     sanitized = _sanitize_fulltext_query(query)
     if not sanitized:
         return []
-    fetch_k = k * get_settings().tenant_overfetch if tenant_id else k
+    fetch_k = tenant_fetch_k(k, tenant_id, get_settings().tenant_overfetch)
     async with driver.session() as session:
         result = await session.run(
             """
@@ -351,25 +353,11 @@ async def fulltext_search(
         return [dict(record) async for record in result]
 
 
-def _sanitize_fulltext_query(query: str) -> str:
-    """Strip Lucene syntax characters so user input is treated as plain terms."""
-    return re.sub(r"[^\w\s]", " ", query).strip()
-
-
-_IDENTIFIER_RE = re.compile(r"[^A-Za-z0-9_]")
-
-
-def _sanitize_identifier(value: str, kind: str) -> str:
-    """Whitelist a node label / relationship type for safe interpolation.
-
-    Labels and relationship types cannot be query parameters in Cypher, so
-    structured-ingest callers' values are reduced to `[A-Za-z0-9_]` before they
-    are interpolated. Properties and key values always travel as parameters.
-    """
-    cleaned = _IDENTIFIER_RE.sub("", value or "")
-    if not cleaned:
-        raise ValueError(f"invalid {kind}: {value!r}")
-    return cleaned
+# shared sanitizers (store_common): Lucene-input strip + the label/relationship
+# whitelist — labels and relationship types cannot be Cypher query parameters,
+# so structured-ingest values are reduced to [A-Za-z0-9_] before interpolation.
+_sanitize_fulltext_query = sanitize_fulltext_query
+_sanitize_identifier = sanitize_identifier
 
 
 async def upsert_entities(
@@ -527,13 +515,13 @@ async def remove_document_source(
         record = await result.single(strict=False)
     if record is None:
         return None
+    # the atomic Cypher above already computed (remaining, was_present); the
+    # keep-or-delete decision is the shared reference-counting rule
     remaining = record["sources"]
-    # keep the document unless we removed a source it actually had and that was
-    # the last one — don't tear down an already-unreferenced document
-    if remaining or not record["was_present"]:
-        return {"deleted": False, "remaining_sources": remaining, "deleted_chunks": 0}
+    if not should_delete_document(remaining, record["was_present"]):
+        return removal_kept(remaining)
     deleted_chunks = await delete_document(driver, doc_id)
-    return {"deleted": True, "remaining_sources": [], "deleted_chunks": deleted_chunks}
+    return removal_deleted(deleted_chunks)
 
 
 async def list_documents(driver: AsyncDriver) -> list[dict[str, Any]]:
@@ -569,18 +557,15 @@ async def fetch_document_chunks(
         out = []
         async for record in result:
             props = record["props"]
-            out.append(
-                {
-                    "text": record["text"],
-                    "summary": record["summary"],
-                    "keywords": record["keywords"],
-                    # Contextual Retrieval: carry the stored context so a reused
-                    # (unchanged) chunk keeps it instead of rebuilding with "".
-                    "context": props.get("context") or "",
-                    "embeddings": {p: props.get(p) for p in embedding_props},
-                    "sparse_weights": _loads_sparse(props.get("sparse_weights")),
-                }
-            )
+            out.append(reuse_chunk_record(
+                text=record["text"],
+                summary=record["summary"],
+                keywords=record["keywords"],
+                context=props.get("context"),
+                embedding_props=embedding_props,
+                embeddings=props,
+                sparse_weights=props.get("sparse_weights"),
+            ))
         return out
 
 
