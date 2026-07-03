@@ -8,24 +8,35 @@ from neo4j import AsyncDriver, AsyncGraphDatabase
 from .channels import resolve_vector_channels
 from .config import get_settings
 
-# PPR graph proximity + the GDS availability probe live in graph_ppr.py; imported
-# here so existing callers and test monkeypatch seams (graph.ppr_proximity, ...)
-# keep working, and because the community layer below shares gds_available.
+# Extracted clusters, re-exported so existing callers and test monkeypatch seams
+# (graph.ppr_proximity, graph.get_chunk_recency, graph.detect_communities, ...)
+# keep resolving through this module unchanged:
+#   graph_ppr.py       — PPR proximity + the shared GDS availability probe
+#   graph_community.py — Leiden detection + Community-node persistence
+#   graph_feedback.py  — memory write-path (feedback / near-dup links / recency)
+from .graph_community import (  # noqa: F401 — re-exported names
+    COMMUNITY_GRAPH,
+    community_vectors,
+    detect_communities,
+    list_communities,
+    save_communities,
+)
+from .graph_feedback import (  # noqa: F401 — re-exported names
+    get_chunk_recency,
+    get_near_dup_links,
+    record_feedback,
+)
 from .graph_ppr import (  # noqa: F401 — re-exported names
     PPR_GRAPH,
     gds_available,
     invalidate_ppr_projection,
     ppr_proximity,
 )
-from .profiles import resolve_profile
 from .schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
 
 log = logging.getLogger(__name__)
 
 FULLTEXT_INDEX = "chunk_fulltext"
-
-# in-memory GDS projection used for Leiden community detection
-COMMUNITY_GRAPH = "engram_community"
 
 # marker node holding the index schema signature (see app/schema.py)
 SCHEMA_META_ID = "schema"
@@ -602,77 +613,6 @@ async def get_sparse_weights(
         return out
 
 
-async def record_feedback(
-    driver: AsyncDriver,
-    query: str,
-    used_chunk_ids: list[str],
-    query_id: str | None = None,
-) -> int:
-    """Persist implicit-relevance feedback: a Feedback event linked to the chunks
-    an agent grounded its answer on (`(:Feedback)-[:USED]->(:Chunk)`). The
-    positives an offline job mines for hard negatives + weight tuning."""
-    if not used_chunk_ids:
-        return 0
-    async with driver.session() as session:
-        result = await session.run(
-            """
-            CREATE (f:Feedback {query: $query, query_id: $query_id,
-                                created_at: datetime()})
-            WITH f
-            UNWIND $ids AS cid
-            MATCH (c:Chunk {id: cid})
-            MERGE (f)-[:USED]->(c)
-            RETURN count(c) AS n
-            """,
-            # pass params as a dict: session.run()'s first positional is named
-            # `query` (the Cypher string), so a `query=` kwarg would collide
-            {"query": query, "query_id": query_id, "ids": used_chunk_ids},
-        )
-        record = await result.single()
-        return record["n"]
-
-
-async def get_near_dup_links(
-    driver: AsyncDriver, chunk_ids: list[str]
-) -> dict[str, str]:
-    """`{chunk_id: canonical_chunk_id}` for chunks linked as near-duplicates
-    (memory write-path). Read once per search over the candidate pool to collapse
-    near-duplicate clusters; chunks without a link are omitted."""
-    if not chunk_ids:
-        return {}
-    async with driver.session() as session:
-        result = await session.run(
-            """
-            MATCH (c:Chunk)
-            WHERE c.id IN $ids AND c.near_dup_of IS NOT NULL
-            RETURN c.id AS id, c.near_dup_of AS canonical
-            """,
-            ids=chunk_ids,
-        )
-        return {record["id"]: record["canonical"] async for record in result}
-
-
-async def get_chunk_recency(
-    driver: AsyncDriver, chunk_ids: list[str]
-) -> dict[str, float]:
-    """`{chunk_id: age_seconds}` — how old each chunk's document is, by the DB
-    clock. Read once per search over the candidate pool to blend a recency factor
-    into the final ordering; no new index, no change to the hot read queries."""
-    if not chunk_ids:
-        return {}
-    async with driver.session() as session:
-        result = await session.run(
-            """
-            MATCH (c:Chunk)-[:PART_OF]->(d:Document)
-            WHERE c.id IN $ids AND d.created_at IS NOT NULL
-            RETURN c.id AS id,
-                   datetime().epochSeconds - d.created_at.epochSeconds AS age
-            """,
-            ids=chunk_ids,
-        )
-        return {record["id"]: float(record["age"]) async for record in result}
-
-
 async def fetch_siblings(
     driver: AsyncDriver,
     chunk_ids: list[str],
@@ -722,123 +662,6 @@ async def fetch_siblings(
             """,
             ids=chunk_ids,
             kw_limit=keyword_sibling_limit,
-        )
-        return [dict(record) async for record in result]
-
-
-async def detect_communities(
-    driver: AsyncDriver, min_size: int = 1
-) -> list[dict[str, Any]] | None:
-    """Leiden community detection over the projected chunk/keyword graph.
-
-    Returns one entry per community — `{id, chunk_ids, summaries, keyword_lists}`
-    (ordered largest first) — or None when GDS/Leiden is unavailable, so the
-    caller can treat communities as an unsupported capability and degrade.
-    """
-    if not await gds_available(driver):
-        return None
-    labels, rel_config = resolve_profile(get_settings()).projection_spec()
-    try:
-        async with driver.session() as session:
-            result = await session.run("MATCH (c:Chunk) RETURN count(c) AS n")
-            if (await result.single())["n"] == 0:
-                return []
-            # fresh projection (drop is a no-op when absent)
-            await session.run(
-                "CALL gds.graph.drop($g, false) YIELD graphName RETURN graphName",
-                g=COMMUNITY_GRAPH,
-            )
-            await session.run(
-                "CALL gds.graph.project($g, $labels, $rel)",
-                g=COMMUNITY_GRAPH,
-                labels=labels,
-                rel=rel_config,
-            )
-            result = await session.run(
-                """
-                CALL gds.leiden.stream($g, {}) YIELD nodeId, communityId
-                WITH gds.util.asNode(nodeId) AS n, communityId
-                WHERE n:Chunk
-                WITH communityId AS id, collect(n) AS chunks
-                WHERE size(chunks) >= $min_size
-                RETURN id,
-                       [c IN chunks | c.id] AS chunk_ids,
-                       [c IN chunks | c.summary] AS summaries,
-                       [c IN chunks | c.keywords] AS keyword_lists
-                ORDER BY size(chunk_ids) DESC
-                """,
-                g=COMMUNITY_GRAPH,
-                min_size=int(min_size),
-            )
-            rows = [dict(record) async for record in result]
-            await session.run(
-                "CALL gds.graph.drop($g, false) YIELD graphName RETURN graphName",
-                g=COMMUNITY_GRAPH,
-            )
-        return rows
-    except Exception:
-        # GDS present but Leiden missing/misconfigured, projection raced, ...:
-        # treat as "no community support" rather than failing
-        log.warning("community detection failed; treating as unavailable")
-        return None
-
-
-async def save_communities(
-    driver: AsyncDriver, communities: list[dict[str, Any]]
-) -> int:
-    """Replace the community layer: drop existing Community nodes, then write the
-    given communities and link their member chunks via IN_COMMUNITY."""
-    async with driver.session() as session:
-        await session.run("MATCH (comm:Community) DETACH DELETE comm")
-        for comm in communities:
-            await session.run(
-                """
-                CREATE (comm:Community {id: $id})
-                SET comm.title = $title, comm.summary = $summary,
-                    comm.keywords = $keywords, comm.member_count = $member_count,
-                    comm.report_embedding = $report_embedding,
-                    comm.updated_at = datetime()
-                WITH comm
-                UNWIND $chunk_ids AS cid
-                MATCH (ch:Chunk {id: cid})
-                MERGE (ch)-[:IN_COMMUNITY]->(comm)
-                """,
-                id=str(comm["id"]),
-                title=comm.get("title", ""),
-                summary=comm.get("summary", ""),
-                keywords=comm.get("keywords", []),
-                member_count=len(comm["chunk_ids"]),
-                report_embedding=comm.get("report_embedding"),
-                chunk_ids=comm["chunk_ids"],
-            )
-    return len(communities)
-
-
-async def community_vectors(driver: AsyncDriver) -> list[dict[str, Any]]:
-    """Communities that carry a report embedding, for ranked global search."""
-    async with driver.session() as session:
-        result = await session.run(
-            """
-            MATCH (comm:Community) WHERE comm.report_embedding IS NOT NULL
-            RETURN comm.id AS id, comm.title AS title, comm.summary AS summary,
-                   coalesce(comm.keywords, []) AS keywords,
-                   comm.member_count AS member_count,
-                   comm.report_embedding AS report_embedding
-            """
-        )
-        return [dict(record) async for record in result]
-
-
-async def list_communities(driver: AsyncDriver) -> list[dict[str, Any]]:
-    async with driver.session() as session:
-        result = await session.run(
-            """
-            MATCH (comm:Community)
-            RETURN comm.id AS id, comm.title AS title, comm.summary AS summary,
-                   coalesce(comm.keywords, []) AS keywords,
-                   comm.member_count AS member_count
-            ORDER BY comm.member_count DESC
-            """
         )
         return [dict(record) async for record in result]
 
