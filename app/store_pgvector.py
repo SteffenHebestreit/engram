@@ -424,7 +424,7 @@ class PgvectorStore:
         from psycopg.rows import dict_row
 
         cols = [_safe_column(p) for p in embedding_props]
-        select = "text, summary, keywords, sparse_weights" + (
+        select = "text, summary, keywords, sparse_weights, context" + (
             ", " + ", ".join(cols) if cols else ""
         )
         async with self._pool.connection() as conn:
@@ -444,6 +444,7 @@ class PgvectorStore:
                     "text": r["text"],
                     "summary": r["summary"],
                     "keywords": r["keywords"],
+                    "context": r.get("context") or "",
                     "embeddings": embeddings,
                     # JSONB comes back as a dict already
                     "sparse_weights": r.get("sparse_weights"),

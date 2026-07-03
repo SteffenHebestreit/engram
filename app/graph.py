@@ -611,6 +611,9 @@ async def fetch_document_chunks(
                     "text": record["text"],
                     "summary": record["summary"],
                     "keywords": record["keywords"],
+                    # Contextual Retrieval: carry the stored context so a reused
+                    # (unchanged) chunk keeps it instead of rebuilding with "".
+                    "context": props.get("context") or "",
                     "embeddings": {p: props.get(p) for p in embedding_props},
                     "sparse_weights": _loads_sparse(props.get("sparse_weights")),
                 }

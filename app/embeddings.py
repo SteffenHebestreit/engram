@@ -38,9 +38,13 @@ async def _embed_batch(client: httpx.AsyncClient, texts: list[str]) -> list[list
     if settings.embedding_api_key:
         headers["Authorization"] = f"Bearer {settings.embedding_api_key}"
 
+    # an empty channel input (e.g. METADATA_EXTRACTOR=none with the summary/keywords
+    # channels still enabled) makes some embedding servers 400 or return a degenerate
+    # vector — send a single space so every input embeds to a stable, low-signal point.
+    payload = [t if t else " " for t in texts]
     resp = await client.post(
         f"{settings.embedding_api_base.rstrip('/')}/embeddings",
-        json={"model": settings.embedding_model, "input": texts},
+        json={"model": settings.embedding_model, "input": payload},
         headers=headers,
         timeout=settings.request_timeout,
     )

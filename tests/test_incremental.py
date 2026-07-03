@@ -127,3 +127,42 @@ async def test_reuse_disabled_recomputes_everything(monkeypatch):
     )
     # with reuse off, both chunks are re-extracted despite "A" being unchanged
     assert sorted(extracted) == ["A", "C"]
+
+
+async def test_reused_chunk_keeps_contextual_context(monkeypatch):
+    # Contextual Retrieval: a reused (unchanged) chunk must keep its stored
+    # doc-situating context, not silently rewrite it to "" (which would diverge
+    # from the content vector that baked the context in).
+    settings = Settings()  # reuse on
+    monkeypatch.setattr(ingest_mod, "get_settings", lambda: settings)
+    monkeypatch.setattr(ingest_mod, "get_chunker", lambda name: lambda text, s: ["A", "C"])
+
+    async def fake_extract(client, chunk):
+        return ExtractionResult(keywords=["k"], summary="s")  # fresh chunk: no context
+
+    monkeypatch.setattr(ingest_mod, "get_extractor", lambda name: fake_extract)
+
+    async def fake_embed(client, texts):
+        return [[float(len(t))] for t in texts]
+
+    monkeypatch.setattr(ingest_mod, "embed_texts", fake_embed)
+
+    old_chunks = [
+        {
+            "text": "A",
+            "summary": "sA",
+            "keywords": ["kA"],
+            "context": "doc-context-for-A",
+            "embeddings": {p: [9.0] for p in PROPS},
+        }
+    ]
+    store = FakeStore(
+        existing={"sources": ["s1"], "chunk_count": 1, "keywords": []},
+        old_chunks=old_chunks,
+    )
+    await ingest_mod.ingest_document(
+        store, None, "irrelevant", source="s2", document_id="doc-1"
+    )
+
+    rows = {r["text"]: r for r in store.saved_rows}
+    assert rows["A"]["context"] == "doc-context-for-A"  # preserved, not wiped

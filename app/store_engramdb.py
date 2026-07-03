@@ -381,6 +381,7 @@ class EngramDBStore:
                 "text": rec["text"],
                 "summary": rec["summary"],
                 "keywords": list(rec["keywords"]),
+                "context": rec.get("context", ""),
                 "embeddings": {
                     p: rec["embeddings"][p].tolist()
                     for p in embedding_props if p in rec["embeddings"]

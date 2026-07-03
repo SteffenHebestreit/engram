@@ -114,7 +114,12 @@ async def ingest_document(
         fresh_meta_by_idx[i]
         if i in fresh_set
         else ExtractionResult(
-            keywords=reuse[c]["keywords"] or [], summary=reuse[c]["summary"] or ""
+            keywords=reuse[c]["keywords"] or [],
+            summary=reuse[c]["summary"] or "",
+            # keep the doc-situating context so a reused chunk's stored content
+            # vector (which baked it in) stays consistent with the contextual BM25
+            # index — otherwise reuse silently rewrites context to "".
+            context=reuse[c].get("context", ""),
         )
         for i, c in enumerate(chunks)
     ]
