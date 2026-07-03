@@ -118,4 +118,4 @@ the citation, not a claimed number.
 
 - **Local generative LLM** (the unified memory fits a 14–32B model): unblocks
   LLM entity-KG extraction and query decomposition for multi-hop — currently gated
-  on no online LLM. See [docs/memory-writepath-plan.md](../docs/memory-writepath-plan.md).
+  on no online LLM.

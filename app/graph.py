@@ -51,10 +51,6 @@ FULLTEXT_INDEX = "chunk_fulltext"
 # marker node holding the index schema signature (see app/schema.py)
 SCHEMA_META_ID = "schema"
 
-# shared backend-neutral coercion: accepts the JSON string this backend stores
-# (and tolerates nulls/malformed values — sparse is an optional signal)
-_loads_sparse = coerce_sparse_weights
-
 
 def create_driver() -> AsyncDriver:
     settings = get_settings()
@@ -333,7 +329,7 @@ async def fulltext_search(
     fusing with the [0, 1] vector channel scores. With `tenant_id` (one scope or
     a scope set), over-fetch then restrict to those scopes.
     """
-    sanitized = _sanitize_fulltext_query(query)
+    sanitized = sanitize_fulltext_query(query)
     if not sanitized:
         return []
     scopes = tenant_scopes(tenant_id)
@@ -358,11 +354,9 @@ async def fulltext_search(
         return [dict(record) async for record in result]
 
 
-# shared sanitizers (store_common): Lucene-input strip + the label/relationship
-# whitelist — labels and relationship types cannot be Cypher query parameters,
-# so structured-ingest values are reduced to [A-Za-z0-9_] before interpolation.
-_sanitize_fulltext_query = sanitize_fulltext_query
-_sanitize_identifier = sanitize_identifier
+# Sanitizers are shared via store_common: sanitize_fulltext_query strips Lucene
+# syntax from user input; sanitize_identifier whitelists labels/relationship
+# types, which cannot be Cypher query parameters, before interpolation.
 
 
 async def upsert_entities(
@@ -376,7 +370,7 @@ async def upsert_entities(
     graph profile's projection can spread PageRank through it. Returns the
     number of rows written.
     """
-    safe_label = _sanitize_identifier(label, "label")
+    safe_label = sanitize_identifier(label, "label")
     rows = [
         {"key": str(item["key"]), "properties": item.get("properties") or {}}
         for item in items
@@ -411,9 +405,9 @@ async def upsert_relations(
     already exist (load them with `upsert_entities` first). Returns the number
     of relations written.
     """
-    fl = _sanitize_identifier(from_label, "from_label")
-    tl = _sanitize_identifier(to_label, "to_label")
-    rt = _sanitize_identifier(rel_type, "type")
+    fl = sanitize_identifier(from_label, "from_label")
+    tl = sanitize_identifier(to_label, "to_label")
+    rt = sanitize_identifier(rel_type, "type")
     rows = [
         {
             "from_key": str(item["from_key"]),
@@ -627,7 +621,7 @@ async def get_sparse_weights(
         )
         out: dict[str, dict[str, float]] = {}
         async for record in result:
-            parsed = _loads_sparse(record["sparse"])
+            parsed = coerce_sparse_weights(record["sparse"])
             if parsed:
                 out[record["id"]] = parsed
         return out

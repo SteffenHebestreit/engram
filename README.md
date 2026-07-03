@@ -83,9 +83,11 @@ pgvector).
 
 When you feed a document in, it isn't just stored, it's *studied*:
 
-1. **Pages, not piles.** The text is split into overlapping chunks (~1800
-   characters), like tearing a book into pages that slightly overlap so no
-   sentence falls into the gap between two pages.
+1. **Pages, not piles.** The text is split into paragraph/sentence-aligned
+   chunks (~1800 characters) — with **no overlap** by default: the `NEXT_CHUNK`
+   graph below recovers a hit's neighbours at read time, so the seam context
+   overlap would duplicate is already retrieved (see "Why engram barely cares
+   about chunk size or overlap" further down).
 
 2. **Three name tags per page.** Every chunk gets a set of **keywords** and a
    short **summary** — by default with **no LLM**: keywords come from
@@ -377,8 +379,8 @@ pip install -r requirements-mcp.txt
 ENGRAM_API_BASE=http://localhost:8088 python -m app.mcp_server   # stdio
 ```
 
-It exposes `search`, `get_chunk_context`, `list_documents`, `search_themes` and
-`mark_used` as MCP tools (a thin proxy over the HTTP API above — same store, same
+It exposes `search`, `get_chunk_context`, `list_documents`, `search_themes`,
+`mark_used` and `invalidate_document` as MCP tools (a thin proxy over the HTTP API above — same store, same
 pipeline). engram does not generate answers; it feeds the calling agent perfect
 context.
 
@@ -431,18 +433,23 @@ your corpus and *measure* the difference instead of guessing.
 ### Memory, not just a vector store (`DEDUP_ENABLED`)
 
 An agent's knowledge arrives messily: the same fact gets re-ingested, paraphrased,
-across sources and sessions. A plain vector store accumulates N near-identical
-chunks that then crowd distinct material out of every result. engram's memory
-write-path (opt-in) catches this on ingest: a fresh chunk that is
-≥ `DEDUP_COSINE_THRESHOLD` cosine-similar to an existing one is **linked**
-(`near_dup_of`) to it, and search **collapses** near-duplicate clusters to their
-best-retrieved member. It's **non-destructive** — the duplicate is still stored
-and linked, never dropped, so a wrong link is recoverable, not a deleted fact
-(the rule dedicated memory systems like Zep/Graphiti follow). The cosine
-threshold is *embedder-coupled* — calibrate it on your own vectors. This is the
-first slice of a broader write-path (temporal validity, supersession); the design
-and the honest trade-offs are in
-[docs/memory-writepath-plan.md](docs/memory-writepath-plan.md).
+across sources and sessions — and some of it later turns out to be wrong. engram's
+memory write-path handles both:
+
+- **Near-duplicate handling (opt-in).** A fresh chunk ≥ `DEDUP_COSINE_THRESHOLD`
+  cosine-similar to an existing one is **linked** (`near_dup_of`), and search
+  **collapses** near-duplicate clusters to their best-retrieved member — except
+  when their **numbers disagree**: "$100M" vs "$0M" texts sit inside that cosine
+  band but are contradictions, not duplicates, so both sides stay visible (the
+  contradiction guard). Non-destructive throughout — the duplicate is still
+  stored and linked, never dropped, so a wrong link is recoverable, not a
+  deleted fact (the rule dedicated memory systems like Zep/Graphiti follow).
+  The threshold is *embedder-coupled* — calibrate it on your own vectors.
+- **Supersession.** When an agent learns a stored fact is outdated,
+  `POST /documents/{id}/invalidate` (or the MCP `invalidate_document` tool)
+  marks the document superseded **without deleting it**: default searches stop
+  surfacing it, `tuning {"include_invalidated": true}` reads it back for audit,
+  and re-ingesting the same id reinstates it.
 
 Handy scripts once `.env` is filled in (all run inside the api container):
 
@@ -472,7 +479,9 @@ Everything is a `.env` variable, with sane defaults and zero code changes:
 | `HYDE_ENABLED` / `HYDE_MAX_QUERY_WORDS` | true / 8 | when to imagine the answer first |
 | `QUERY_INSTRUCTION` / `PASSAGE_INSTRUCTION` | "" / "" | task prefixes for instruction-tuned embedders (E5/GTE/Qwen3); empty = BGE-M3 default |
 | `SPARSE_ENABLED` / `SPARSE_WEIGHT` | false / 0.2 | BGE-M3 learned-sparse exact-term re-scoring (see below) |
-| `DEDUP_ENABLED` / `DEDUP_COSINE_THRESHOLD` | false / 0.95 | memory write-path: link + collapse near-duplicate chunks (see below) |
+| `DEDUP_ENABLED` / `DEDUP_COSINE_THRESHOLD` | false / 0.95 | memory write-path: link + collapse near-duplicate chunks, contradiction-guarded (see below) |
+| `INCLUDE_INVALIDATED` | false | audit reads: surface documents marked superseded via `/invalidate` (tunable per request) |
+| `TENANT_OVERFETCH` | 8 | index over-fetch multiple for tenant/scope-filtered reads (ANN returns top-k before the filter) |
 | `TOP_K_PER_INDEX` / `SEED_COUNT` | 12 / 8 | channel depth / how many hits get graph-expanded |
 | `RERANK_TOP_K` / `FINAL_TOP_K` | 15 / 8 | shortlist size / answer size |
 | `METADATA_EXTRACTOR` | `yake` | how per-page keywords + summary are made: `yake` (statistical, no LLM) / `default` (LLM gist, opt-in) / `none` |

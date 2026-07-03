@@ -56,8 +56,6 @@ def _safe_column(value: str) -> str:
     return sanitize_identifier(value, "column name")
 
 
-# shared sanitizer (same whitelist the neo4j backend uses for Lucene input)
-_sanitize_fulltext_query = sanitize_fulltext_query
 
 
 def _row(record: dict[str, Any]) -> dict[str, Any]:
@@ -649,7 +647,7 @@ class PgvectorStore:
     ) -> list[dict[str, Any]]:
         from psycopg.rows import dict_row
 
-        if not _sanitize_fulltext_query(query):
+        if not sanitize_fulltext_query(query):
             return []
         scopes = tenant_scopes(tenant_id)
         async with self._pool.connection() as conn:

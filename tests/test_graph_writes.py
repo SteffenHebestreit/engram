@@ -1,13 +1,14 @@
 import pytest
 
 from app import graph
+from app.store_common import sanitize_identifier
 
 
 def test_sanitize_identifier_strips_and_rejects_empty():
-    assert graph._sanitize_identifier("Ebm-Code!", "label") == "EbmCode"
-    assert graph._sanitize_identifier("a.b c", "type") == "abc"
+    assert sanitize_identifier("Ebm-Code!", "label") == "EbmCode"
+    assert sanitize_identifier("a.b c", "type") == "abc"
     with pytest.raises(ValueError, match="invalid label"):
-        graph._sanitize_identifier("!!!", "label")
+        sanitize_identifier("!!!", "label")
 
 
 class _Result:
