@@ -58,6 +58,9 @@ async def _run_ingest(monkeypatch, *, existing=None, document_id=None, source="s
     async def fake_fetch_chunks(driver, doc_id, embedding_props):
         return []  # no prior chunks to reuse in these identity tests
 
+    async def fake_invalidated(driver, doc_ids):
+        return set()  # nothing superseded (the fast path checks this)
+
     # the Neo4j store delegates to these graph functions, so patching the
     # graph module reaches the store's calls
     monkeypatch.setattr(graph, "get_document", fake_get)
@@ -65,6 +68,7 @@ async def _run_ingest(monkeypatch, *, existing=None, document_id=None, source="s
     monkeypatch.setattr(graph, "save_document", fake_save)
     monkeypatch.setattr(graph, "add_document_source", fake_add)
     monkeypatch.setattr(graph, "fetch_document_chunks", fake_fetch_chunks)
+    monkeypatch.setattr(graph, "invalidated_documents", fake_invalidated)
 
     doc_id, n, kws = await ingest_mod.ingest_document(
         Neo4jStore(None), None, "hello", source=source, document_id=document_id

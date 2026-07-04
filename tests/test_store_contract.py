@@ -256,6 +256,50 @@ async def test_engramdb_invalidate_document_default_valid_reads(monkeypatch):
     assert "ds:0" in {r.chunk_id for r in again}
 
 
+async def test_content_addressed_reingest_reinstates_invalidated(monkeypatch):
+    # HIGH-severity regression guard: re-ingesting identical (content-addressed)
+    # content must reinstate an invalidated document, not stay stuck via the
+    # dedup fast path that only registers a new source.
+    from app import ingest as ingest_mod, rerank as rerank_mod, search as search_mod
+    from app.llm import ExtractionResult
+
+    store = _store()
+
+    async def fake_extract(client, chunk):
+        return ExtractionResult(keywords=["office"], summary="s")
+
+    async def fake_embed_texts(client, texts):
+        return [_vec(0.0) for _ in texts]
+
+    async def fake_embed_text(client, text):
+        return _vec(0.0)
+
+    async def fake_rerank(client, query, texts):
+        return [1.0 / (i + 1) for i in range(len(texts))]
+
+    monkeypatch.setattr(ingest_mod, "get_extractor", lambda name: fake_extract)
+    monkeypatch.setattr(ingest_mod, "embed_texts", fake_embed_texts)
+    monkeypatch.setattr(search_mod, "embed_text", fake_embed_text)
+    monkeypatch.setitem(rerank_mod.RERANKERS._items, "http", fake_rerank)
+    tune = {"hyde_enabled": False, "autocut_enabled": False}
+
+    doc_id, _, _ = await ingest_mod.ingest_document(
+        store, None, "the office is in London", source="s1"
+    )
+    await store.invalidate_document(doc_id)
+    r1 = await search_mod.search(store, None, "office", tuning=tune)
+    assert doc_id not in {r.document_id for r in r1}  # invalidated -> hidden
+
+    # identical content -> same content-addressed id -> must reinstate
+    doc_id2, _, _ = await ingest_mod.ingest_document(
+        store, None, "the office is in London", source="s2"
+    )
+    assert doc_id2 == doc_id
+    assert not await store.invalidated_documents([doc_id])  # marker cleared
+    r2 = await search_mod.search(store, None, "office", tuning=tune)
+    assert doc_id in {r.document_id for r in r2}  # back in results
+
+
 async def test_engramdb_scope_set_full_pipeline_and_sibling_gate(monkeypatch):
     from app import rerank as rerank_mod, search as search_mod
 

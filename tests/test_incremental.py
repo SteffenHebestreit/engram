@@ -166,3 +166,46 @@ async def test_reused_chunk_keeps_contextual_context(monkeypatch):
 
     rows = {r["text"]: r for r in store.saved_rows}
     assert rows["A"]["context"] == "doc-context-for-A"  # preserved, not wiped
+
+
+async def test_reused_chunk_keeps_sparse_when_endpoint_down(monkeypatch):
+    # re-ingest with the sparse endpoint briefly down must NOT wipe the stored
+    # sparse weights of unchanged (reused) chunks — only fresh chunks lack them.
+    import app.embeddings as emb_mod
+
+    settings = Settings(sparse_enabled=True)
+    monkeypatch.setattr(ingest_mod, "get_settings", lambda: settings)
+    monkeypatch.setattr(ingest_mod, "get_chunker", lambda name: lambda text, s: ["A", "C"])
+
+    async def fake_extract(client, chunk):
+        return ExtractionResult(keywords=["k"], summary="s")
+
+    monkeypatch.setattr(ingest_mod, "get_extractor", lambda name: fake_extract)
+
+    async def fake_embed(client, texts):
+        return [[float(len(t))] for t in texts]
+
+    monkeypatch.setattr(ingest_mod, "embed_texts", fake_embed)
+
+    async def sparse_down(client, texts):
+        return None  # endpoint unreachable
+
+    monkeypatch.setattr(emb_mod, "embed_sparse_texts", sparse_down)
+
+    old_chunks = [
+        {
+            "text": "A", "summary": "sA", "keywords": ["kA"], "context": "",
+            "sparse_weights": {"tok": 2.0},
+            "embeddings": {p: [9.0] for p in PROPS},
+        }
+    ]
+    store = FakeStore(
+        existing={"sources": ["s1"], "chunk_count": 1, "keywords": []},
+        old_chunks=old_chunks,
+    )
+    await ingest_mod.ingest_document(
+        store, None, "irrelevant", source="s2", document_id="doc-1"
+    )
+    rows = {r["text"]: r for r in store.saved_rows}
+    assert rows["A"]["sparse_weights"] == {"tok": 2.0}  # reused: preserved, not wiped
+    assert rows["C"]["sparse_weights"] is None  # fresh + endpoint down: no weights

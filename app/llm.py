@@ -163,8 +163,14 @@ async def extract_metadata(client: httpx.AsyncClient, chunk: str) -> ExtractionR
     # prefer the dedicated extraction endpoint/model, falling back per-field to
     # the shared llm_* settings (all blank => identical to the shared endpoint).
     api_base = settings.extraction_llm_api_base or settings.llm_api_base
-    api_key = settings.extraction_llm_api_key or settings.llm_api_key
     model = settings.extraction_llm_model or settings.llm_model
+    # a SEPARATE extraction host must not silently receive the primary LLM's API
+    # key (that would leak a paid provider's bearer token to e.g. a keyless local
+    # box). Only inherit the shared key when the base was also inherited (same host).
+    if settings.extraction_llm_api_base:
+        api_key = settings.extraction_llm_api_key
+    else:
+        api_key = settings.extraction_llm_api_key or settings.llm_api_key
 
     body: dict = {
         "model": model,
@@ -199,15 +205,26 @@ async def extract_metadata(client: httpx.AsyncClient, chunk: str) -> ExtractionR
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    resp = await client.post(
-        f"{api_base.rstrip('/')}/chat/completions",
-        json=body,
-        headers=headers,
-        timeout=settings.request_timeout,
-    )
-    resp.raise_for_status()
-    content = resp.json()["choices"][0]["message"]["content"]
-    parsed = _parse_json_object(content)
+    # the metadata call is NON-CRITICAL: a flaky endpoint, a 4xx on an unsupported
+    # response_format (e.g. LM Studio rejecting json_object), a timeout, or a
+    # null/thinking-only reply must never abort the document's ingest. Degrade to
+    # the statistical yake extractor — same graceful-degradation contract as HyDE /
+    # contextual, and matching this function's own docstring.
+    try:
+        resp = await client.post(
+            f"{api_base.rstrip('/')}/chat/completions",
+            json=body,
+            headers=headers,
+            timeout=settings.request_timeout,
+        )
+        resp.raise_for_status()
+        # content is null when a reasoning model exhausts max_tokens before the
+        # answer, or on empty replies — coalesce so the parser never sees None
+        content = resp.json()["choices"][0]["message"]["content"] or ""
+        parsed = _parse_json_object(content)
+    except Exception:
+        log.warning("metadata extraction failed; degrading this chunk to yake")
+        return await extract_yake(client, chunk)
 
     keywords = [str(k).strip() for k in parsed.get("keywords", []) if str(k).strip()]
     summary = str(parsed.get("summary", "")).strip()

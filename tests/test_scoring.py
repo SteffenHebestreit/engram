@@ -23,8 +23,29 @@ def test_numeric_conflict_ignores_formatting_and_order():
     assert not numeric_conflict("pi is 3.14", "pi is 3.14")
 
 
+def test_numeric_conflict_catches_multidot_and_sign():
+    # multi-dot tokens (versions/IPs/dates) were silently dropped before -> a real
+    # version contradiction collapsed. Now preserved as literal tokens.
+    assert numeric_conflict("requires config v2.4.1", "requires v3.0.0")
+    assert numeric_conflict("IP is 10.0.0.1", "IP is 10.0.0.2")
+    # a sign flip is a contradiction, not a duplicate
+    assert numeric_conflict("ARR grew 15% in FY24", "ARR shrank -15% in FY24")
+
+
+def test_numeric_conflict_canonicalizes_decimals():
+    # 1.0 == 1 == 1.00: a formatting-only decimal difference is NOT a conflict
+    assert not numeric_conflict("weighs 1.0 kg", "weighs 1 kg")
+    assert not numeric_conflict("v1.50 released", "v1.5 released")
+
+
 def test_numeric_conflict_no_numbers_is_no_conflict():
     assert not numeric_conflict("the cat sat", "the cat sat down")
+
+
+def test_retrieval_confidence_two_results_gap_is_none():
+    # with only 2 results the min-max gap is degenerate (always 1.0) -> report None
+    top, gap = retrieval_confidence([0.501, 0.500])
+    assert top == 0.501 and gap is None
 
 
 def test_retrieval_confidence_clear_winner_vs_ambiguous():

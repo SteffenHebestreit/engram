@@ -149,6 +149,73 @@ def test_extraction_response_format_branches():
     assert _extraction_response_format(Settings(extraction_response_format="none")) is None
 
 
+async def test_extract_metadata_degrades_to_yake_on_endpoint_error(monkeypatch):
+    from app import llm as llm_mod
+
+    monkeypatch.setattr(
+        llm_mod, "get_settings",
+        lambda: Settings(llm_api_base="http://x/v1", llm_model="m"),
+    )
+
+    class _BoomResp:
+        def raise_for_status(self):
+            raise RuntimeError("400 unsupported response_format")
+
+        def json(self):  # pragma: no cover - not reached
+            return {}
+
+    class _BoomClient:
+        async def post(self, *a, **k):
+            return _BoomResp()
+
+    # a flaky/misconfigured endpoint must NOT abort ingest — degrade to yake
+    result = await extract_metadata(_BoomClient(), "Apollo 11 landed on the Moon in 1969.")
+    assert result.keywords  # yake produced statistical keywords, no exception
+    assert result.summary.startswith("Apollo 11")  # first-sentence fallback
+
+
+async def test_extract_metadata_handles_null_message_content(monkeypatch):
+    from app import llm as llm_mod
+
+    monkeypatch.setattr(
+        llm_mod, "get_settings",
+        lambda: Settings(llm_api_base="http://x/v1", llm_model="m"),
+    )
+    # a reasoning model that exhausts max_tokens returns content: null
+    client = _FakeClient()
+    client._content = None  # type: ignore[assignment]
+
+    class _NullResp(_FakeResp):
+        def json(self):
+            return {"choices": [{"message": {"content": None}}]}
+
+    async def post(url, json=None, headers=None, timeout=None):
+        client.calls.append({"url": url, "json": json, "headers": headers})
+        return _NullResp("")
+
+    client.post = post  # type: ignore[method-assign]
+    result = await extract_metadata(client, "Some chunk text here.")
+    assert result.summary  # degraded to first sentence, no AttributeError
+
+
+async def test_separate_extraction_endpoint_does_not_leak_primary_key(monkeypatch):
+    from app import llm as llm_mod
+
+    monkeypatch.setattr(
+        llm_mod, "get_settings",
+        lambda: Settings(
+            llm_api_base="http://shared/v1", llm_api_key="sk-paid-provider",
+            extraction_llm_api_base="http://lab-box/v1",  # separate host, no key
+        ),
+    )
+    client = _FakeClient()
+    await extract_metadata(client, "a reasonably long chunk of text to extract")
+    call = client.calls[0]
+    assert call["url"].startswith("http://lab-box/")
+    # the paid provider's bearer token must NOT be sent to the separate host
+    assert "Authorization" not in call["headers"]
+
+
 async def test_extraction_extra_body_drops_reserved_keys(monkeypatch):
     from app import llm as llm_mod
 

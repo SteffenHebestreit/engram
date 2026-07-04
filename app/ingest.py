@@ -75,9 +75,14 @@ async def ingest_document(
     # so the chunks are identical — just register this source instead of
     # re-chunking and re-embedding. Multiple sources can reference one document;
     # its nodes are only deleted once the last source is removed.
+    # EXCEPT if the document was invalidated/superseded: re-ingesting the identical
+    # content re-asserts it, so fall through to the full delete+save path (which
+    # clears the invalidated_at marker) instead of the fast path that only
+    # registers the source — otherwise the documented "re-ingest reinstates" fails.
     if existing is not None and content_addressed:
-        await store.add_document_source(doc_id, source)
-        return doc_id, existing["chunk_count"], existing["keywords"]
+        if not await store.invalidated_documents([doc_id]):
+            await store.add_document_source(doc_id, source)
+            return doc_id, existing["chunk_count"], existing["keywords"]
 
     chunker = get_chunker(settings.chunk_strategy)
     chunks = chunker(text, settings)
@@ -171,14 +176,17 @@ async def ingest_document(
         from .embeddings import embed_sparse_texts
 
         fresh_sparse = await embed_sparse_texts(http, [chunks[i] for i in fresh_idx])
-        if fresh_sparse is not None:
-            fresh_sparse_by_idx = dict(zip(fresh_idx, fresh_sparse))
-            sparse_by_seq = [
-                fresh_sparse_by_idx[i]
-                if i in fresh_set
-                else reuse[c].get("sparse_weights")
-                for i, c in enumerate(chunks)
-            ]
+        # reused (unchanged) chunks ALWAYS keep their stored weights; only fresh
+        # chunks depend on the endpoint. Guard against wiping reused chunks' sparse
+        # when the endpoint is down (fresh_sparse None) — build the splice either
+        # way, fresh chunks getting None only when the call actually failed.
+        fresh_sparse_by_idx = dict(zip(fresh_idx, fresh_sparse)) if fresh_sparse else {}
+        sparse_by_seq = [
+            fresh_sparse_by_idx.get(i)
+            if i in fresh_set
+            else reuse[c].get("sparse_weights")
+            for i, c in enumerate(chunks)
+        ]
 
     # memory write-path (M1): link a fresh chunk that is a near-duplicate of an
     # existing chunk in *another* document to its canonical (non-destructive — the

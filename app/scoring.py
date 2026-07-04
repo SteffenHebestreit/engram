@@ -2,18 +2,27 @@ import re
 
 import numpy as np
 
-_NUM_RE = re.compile(r"\d+(?:[.,]\d+)*")
+# optional sign + a digit run that may contain internal separators/dots
+# (captures "-15", "100", "1,000", "2.4.1", "3.14")
+_NUM_RE = re.compile(r"[-+]?\d[\d.,]*")
 
 
-def _numbers(text: str) -> list[float]:
-    """All numeric tokens in a text, normalized (thousands separators stripped)
-    and sorted — the comparable numeric fingerprint of a chunk."""
+def _num_fingerprint(text: str) -> list[str]:
+    """Sorted multiset of normalized numeric TOKENS — the comparable numeric
+    fingerprint of a chunk. Tokens are compared as canonical strings, not parsed
+    floats, so multi-dot tokens (versions/IPs/dates like "2.4.1") and signed
+    values ("-15") are preserved instead of silently dropped — those were the
+    dangerous false-negatives (a real contradiction collapsing). Plain decimals
+    are canonicalized (1.0 == 1 == 1.00) to avoid formatting-only false positives.
+    """
     out = []
     for tok in _NUM_RE.findall(text):
+        t = tok.rstrip(".,").replace(",", "")  # drop trailing punct + thousands seps
         try:
-            out.append(float(tok.replace(",", "")))
+            f = float(t)  # only single-dot/plain numbers parse; canonicalize them
+            out.append(str(int(f)) if f == int(f) else repr(f))
         except ValueError:
-            continue
+            out.append(t)  # multi-dot / version-like: compare literally
     return sorted(out)
 
 
@@ -27,12 +36,14 @@ def numeric_conflict(a: str, b: str) -> bool:
     differ (including one having numbers the other lacks). No numbers on either
     side = no conflict detectable here. Deliberately no-LLM and conservative in
     the safe direction: a false positive keeps one extra candidate in the pool;
-    a false negative hides a fact.
+    a false negative hides a fact. (Known residual false-negative: magnitude
+    suffixes — "$100M" vs "$100B" share the token "100"; the reranker still
+    orders both, but the guard can't distinguish them.)
     """
-    na, nb = _numbers(a), _numbers(b)
-    if not na and not nb:
+    fa, fb = _num_fingerprint(a), _num_fingerprint(b)
+    if not fa and not fb:
         return False
-    return na != nb
+    return fa != fb
 
 
 def dbsf_normalize(scores: list[float]) -> list[float]:
@@ -123,10 +134,13 @@ def retrieval_confidence(
 
     Returns `(top_rerank_score, score_gap)`:
     - `top_rerank_score`: the best hit's reranker score (absolute relevance —
-      scale depends on the reranker, so compare within one deployment).
-    - `score_gap`: the min-max normalized margin between the best two hits in
-      [0, 1] — ~1.0 means a clear winner, ~0 means the top hits are
-      indistinguishable (ambiguous retrieval). None with fewer than two results.
+      scale depends on the reranker, so compare within one deployment; note it is
+      the fused score when the reranker is disabled/unavailable, a different scale).
+    - `score_gap`: the min-max normalized margin between the best two hits over the
+      result set in [0, 1] — ~1.0 = a clear winner, ~0 = the top hits are
+      indistinguishable (ambiguous retrieval). **None with fewer than THREE
+      results**: the min-max needs a third point to define the range, otherwise the
+      gap is trivially 1.0 for any two results regardless of their real closeness.
 
     Deliberately RAW (not a {high/ambiguous/low} label): an authoritative wrong
     label is worse than a number the agent thresholds for its own re-query loop.
@@ -135,7 +149,9 @@ def retrieval_confidence(
         return None, None
     ordered = sorted(rerank_scores, reverse=True)
     top = ordered[0]
-    if len(ordered) < 2:
+    # need >=3 points: with 2, spread == the gap itself, so the normalized gap is
+    # always 1.0 ("clear winner") even for 0.501 vs 0.500 — a misleading signal.
+    if len(ordered) < 3:
         return top, None
     spread = ordered[0] - ordered[-1]
     gap = (ordered[0] - ordered[1]) / spread if spread > 0 else 0.0
