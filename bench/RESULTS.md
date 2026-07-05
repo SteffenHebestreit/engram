@@ -462,6 +462,37 @@ curated labels. Not (yet) a validated product capability, and not a new default.
 
 ---
 
+## Benchmark 1g — multi-query / query expansion (the recall lever, but no headroom)
+
+If the reranker caps *re-scoring*, the one upstream class that can still help is
+**recall** — surfacing a relevant doc the base retrieval missed, which the reranker
+can then promote. B6 tests the no-LLM core of multi-query / RAG-Fusion:
+**pseudo-relevance feedback** (Rocchio, embedding space — expand the query toward the
+centroid of its top-k initial hits) + **reciprocal-rank fusion** of the original and
+expanded retrievals (`bench/multi_query_probe.py`), then rerank. Measure-first: only
+wire it into engram if it beats plain `dense+rerank` here.
+
+| paired Δ nDCG@10 (PRF+RRF − dense), reranker ON | Δ | exact sign-p | Recall@100 |
+|---|---|---|---|
+| SciFact | −0.0034 | 0.75 (n.s.) | 0.9037 → 0.9043 |
+| NFCorpus | +0.0004 | 0.18 (n.s.) | 0.2837 → 0.2898 |
+
+**A clean wash** (290/300 and 266/323 ties). The *why* is in the Recall@100 column:
+base dense retrieval **already surfaces the relevant docs** (0.90 on SciFact), so query
+expansion adds **almost no new recall** — and with nothing new for the reranker to
+promote, nDCG@10 doesn't move. The recall lever has **no headroom** on saturated
+benchmarks.
+
+This is the **fourth** confirmation of the reranker-ceiling pattern (sparse §1c,
+graph/embedder §1d, now recall expansion): upstream retrieval tweaks wash out once the
+base retrieval already finds the gold docs. **Not integrated into the pipeline** —
+measure-first said don't. *(Scope: this is on saturated IR benchmarks. On genuinely
+under-specified agent queries — which BEIR does not contain — reformulation could add
+recall; that is unmeasured here, and the LLM variant overlaps HyDE, which engram
+already ships.)*
+
+---
+
 ## Benchmark 2 — Multi-hop retrieval (HotpotQA)
 
 The turf graph-RAG systems (HippoRAG, GraphRAG) compete on: questions whose
