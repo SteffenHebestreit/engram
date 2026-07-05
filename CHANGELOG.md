@@ -19,7 +19,51 @@ All notable changes to **engram**. Format loosely follows
   it for Leiden). *(Migration: remove `GRAPH_PROXIMITY_MODE=ppr` / `PPR_DAMPING`
   from your env; behavior equals the long-standing default.)*
 
+### Added
+- **`ENGRAM_MODE` — the one-word setup knob (3-layer architecture).** A
+  deployment states its shape once: `base` (default) runs the full RAG/memory
+  pipeline on the **embedded engramdb store** — no database service, no chat
+  LLM, only the embeddings + reranker endpoints; `graph` selects Neo4j (adds
+  the GDS community layer + structured-entity endpoints); `postgres` selects
+  pgvector. `STORE_BACKEND` still pins a backend explicitly and overrides the
+  mode (existing `.env` files keep working unchanged). The interface layer is
+  chosen by what you start (API, MCP, or plain library imports), not by a
+  flag. `requirements-core.txt` is the matching base-layer-only dependency set
+  (no FastAPI, no drivers) for library use; README shows the snippet.
+- **`INVALIDATION_OVERFETCH` — recall guard for supersession-heavy corpora.** The
+  default-valid filter drops chunks of superseded documents *after* the candidate
+  pool is built, so a dense cluster of near-identical superseded versions filling
+  a channel's `TOP_K_PER_INDEX` could starve the still-valid replacement out of
+  the pool entirely (it never got fetched). Set `INVALIDATION_OVERFETCH > 1` to
+  over-fetch each channel by that multiple before the prune (the same pattern as
+  `TENANT_OVERFETCH`), so enough valid candidates survive. Default `1` = off —
+  byte-identical fetch depth, so retrieval/benchmarks are unchanged for the
+  common case and supersession stays opt-in; engages only when the store supports
+  invalidation and the read isn't an `include_invalidated` audit. Per-request
+  tunable. *(Residual: superseded docs can still be picked as graph-expansion
+  seeds before the prune — a minor recall-efficiency effect that never surfaces
+  invalidated content, since the pool filter still removes them.)*
+- **Bench tooling** (measure-first probes; none changed the default pipeline):
+  `bench/finetune_reranker.py` + `bench/paired_reranker.py` (B5 per-tenant
+  reranker fine-tune pipeline — in-domain gain not significant + cross-domain
+  regression, so the default reranker is unchanged; RESULTS §1f),
+  `bench/multi_query_probe.py` (B6 multi-query/RAG-Fusion probe — clean wash
+  under the reranker, not integrated; RESULTS §1g), and `bench/rerank_eval.py`
+  (lean reranker isolation that frees the embedder before loading a big
+  reranker, so 4B-class rerankers fit a 16 GB card without thrashing;
+  bench/PENDING.md).
+
 ### Changed
+- **BREAKING (deploy): the default backend is now the embedded `engramdb`**
+  (via `ENGRAM_MODE=base`), and compose no longer starts Neo4j by default —
+  `docker compose up -d --build` now boots the API alone, persisting the
+  embedded store to the `engram_data` volume (`ENGRAMDB_PATH`, default
+  `/data/engramdb.pickle` in the container). *Migration for Neo4j
+  deployments:* set `ENGRAM_MODE=graph` (or keep your explicit
+  `STORE_BACKEND=neo4j`) **and** `COMPOSE_PROFILES=graph` in `.env` so the
+  `neo4j` service (now profile-gated, like `postgres` always was) starts with
+  `up`. The api service's Neo4j dependency is now optional
+  (`depends_on.required: false` — needs docker compose ≥ 2.20).
 - **Evidence-based defaults — only fine-tuning flags survive.**
   - `HYDE_ENABLED` now defaults **false** (was true): no benchmark measured HyDE
     as a lift, every quality head-to-head ran with it off, the related
@@ -63,30 +107,6 @@ All notable changes to **engram**. Format loosely follows
   `/docs` and `/openapi.json`, and flagged by the StarlingAI integration
   review). The version now lives once in `app/__init__.__version__`
   (`0.7.0-dev` between tags) and the FastAPI app reads it.
-
-### Added
-- **`INVALIDATION_OVERFETCH` — recall guard for supersession-heavy corpora.** The
-  default-valid filter drops chunks of superseded documents *after* the candidate
-  pool is built, so a dense cluster of near-identical superseded versions filling
-  a channel's `TOP_K_PER_INDEX` could starve the still-valid replacement out of
-  the pool entirely (it never got fetched). Set `INVALIDATION_OVERFETCH > 1` to
-  over-fetch each channel by that multiple before the prune (the same pattern as
-  `TENANT_OVERFETCH`), so enough valid candidates survive. Default `1` = off —
-  byte-identical fetch depth, so retrieval/benchmarks are unchanged for the
-  common case and supersession stays opt-in; engages only when the store supports
-  invalidation and the read isn't an `include_invalidated` audit. Per-request
-  tunable. *(Residual: superseded docs can still be picked as graph-expansion
-  seeds before the prune — a minor recall-efficiency effect that never surfaces
-  invalidated content, since the pool filter still removes them.)*
-- **Bench tooling** (measure-first probes; none changed the default pipeline):
-  `bench/finetune_reranker.py` + `bench/paired_reranker.py` (B5 per-tenant
-  reranker fine-tune pipeline — in-domain gain not significant + cross-domain
-  regression, so the default reranker is unchanged; RESULTS §1f),
-  `bench/multi_query_probe.py` (B6 multi-query/RAG-Fusion probe — clean wash
-  under the reranker, not integrated; RESULTS §1g), and `bench/rerank_eval.py`
-  (lean reranker isolation that frees the embedder before loading a big
-  reranker, so 4B-class rerankers fit a 16 GB card without thrashing;
-  bench/PENDING.md).
 
 ## [0.6.0] - 2026-07-05
 

@@ -3,9 +3,14 @@
 name: engram
 
 services:
+  # Neo4j backend (ENGRAM_MODE=graph). Optional: the default "base" mode runs
+  # the embedded engramdb store and needs no database service. Enable with
+  # COMPOSE_PROFILES=graph in .env (alongside ENGRAM_MODE=graph) or
+  # `docker compose --profile graph up -d`.
   neo4j:
     image: neo4j:5.26-community
     container_name: engram-neo4j
+    profiles: ["graph", "test"]
     ports:
       - "7474:7474"   # browser UI
       - "7687:7687"   # bolt
@@ -44,20 +49,28 @@ services:
       # inside the compose network the database is reached by service name;
       # overrides any NEO4J_URI from .env
       NEO4J_URI: bolt://neo4j:7687
+      # default "base" mode: persist the embedded store to the engram_data
+      # volume (in-memory only if you explicitly set ENGRAMDB_PATH empty)
+      ENGRAMDB_PATH: ${ENGRAMDB_PATH-/data/engramdb.pickle}
+    volumes:
+      - engram_data:/data
     extra_hosts:
       # lets containers reach endpoints running on the docker host
       - "host.docker.internal:host-gateway"
     depends_on:
+      # only enforced when the graph/test profile actually starts neo4j;
+      # ignored in the default base mode (requires docker compose >= 2.20)
       neo4j:
         condition: service_healthy
+        required: false
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8088/health')"]
       interval: 15s
       timeout: 5s
       retries: 5
 
-  # PostgreSQL + pgvector backend (store_backend=pgvector). Optional: the
-  # default neo4j backend does not need it. Image ships the pgvector extension.
+  # PostgreSQL + pgvector backend (ENGRAM_MODE=postgres). Optional: the
+  # default base mode does not need it. Image ships the pgvector extension.
   postgres:
     image: pgvector/pgvector:pg16
     container_name: engram-postgres
@@ -98,6 +111,7 @@ services:
         condition: service_healthy
 
 volumes:
+  engram_data:
   neo4j_data:
   neo4j_logs:
   postgres_data:

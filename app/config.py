@@ -1,18 +1,52 @@
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .channels import VectorChannel
 from .profiles import GraphProfile
 
+# ENGRAM_MODE -> the layer-2 store backend it selects (see Settings.engram_mode)
+MODE_BACKENDS = {
+    "base": "engramdb",   # layer 1 + embedded store: zero external services
+    "graph": "neo4j",     # + community layer / structured-entity graph
+    "postgres": "pgvector",
+}
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # storage backend: "neo4j" (graph + vector in one store, with the GDS-backed
-    # community layer), "pgvector" (PostgreSQL + pgvector — a lighter graph-lite
-    # alternative) or "engramdb" (embedded, no external database service)
-    store_backend: str = "neo4j"
+    # THE setup knob (the 3-layer architecture's mode switch): picks the
+    # layer-2 store so a deployment states its shape in one word.
+    #   "base"     (default) — base-layer-only: core RAG/memory logic on the
+    #              embedded engramdb store. No database service, no chat LLM;
+    #              only the embeddings + reranker endpoints are consulted.
+    #              Set ENGRAMDB_PATH for persistence (the compose file does).
+    #   "graph"    — Neo4j: adds the GDS community layer and the
+    #              structured-entity graph endpoints.
+    #   "postgres" — PostgreSQL + pgvector, when Postgres is the infra you run.
+    # The interface layer is chosen by what you start (uvicorn app.main:app,
+    # the MCP server, or plain library imports) — not by this flag.
+    engram_mode: str = "base"
+
+    # storage backend override: "" (default) = follow engram_mode. Set
+    # explicitly ("neo4j" / "pgvector" / "engramdb", or a plugin-registered
+    # backend) to pin the store independently of the mode.
+    store_backend: str = ""
+
+    @model_validator(mode="after")
+    def _resolve_mode(self) -> "Settings":
+        mode = self.engram_mode.lower()
+        if mode not in MODE_BACKENDS:
+            raise ValueError(
+                f"unknown ENGRAM_MODE {self.engram_mode!r}; "
+                f"valid modes: {sorted(MODE_BACKENDS)}"
+            )
+        self.engram_mode = mode
+        if not self.store_backend:
+            self.store_backend = MODE_BACKENDS[mode]
+        return self
 
     # graph database (Neo4j backend)
     neo4j_uri: str = "bolt://localhost:7687"

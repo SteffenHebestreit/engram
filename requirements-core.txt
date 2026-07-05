@@ -1,0 +1,13 @@
+# Base-layer-only install (ENGRAM_MODE=base as a LIBRARY): the core RAG/memory
+# pipeline + the embedded engramdb store, no server frameworks, no database
+# drivers. This is the layer-1 dependency set of the 3-layer architecture;
+# requirements.txt is the full service install (all layers, all backends).
+httpx>=0.27
+numpy>=1.26
+pydantic>=2.7
+pydantic-settings>=2.2
+# statistical (no-LLM) keyword extraction for METADATA_EXTRACTOR=yake
+yake>=0.4.8
+# optional but recommended: ANN vector index for engramdb (sub-linear search +
+# int8/binary quantization); engramdb falls back to an exact matmul without it
+usearch>=2.12

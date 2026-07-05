@@ -1,11 +1,14 @@
+# Full service install: every layer, every backend. For base-layer-only
+# library use, requirements-core.txt is enough.
 fastapi>=0.110
 uvicorn[standard]>=0.29
+# neo4j backend (ENGRAM_MODE=graph); other backends run without it
 neo4j>=5.20
 httpx>=0.27
 numpy>=1.26
 pydantic>=2.7
 pydantic-settings>=2.2
-# pgvector backend (store_backend=pgvector); the neo4j backend ignores these
+# pgvector backend (ENGRAM_MODE=postgres); other backends ignore these
 psycopg[binary]>=3.2
 psycopg-pool>=3.2
 pgvector>=0.3

@@ -259,34 +259,62 @@ your network (embeddings + reranker, e.g. TEI / Infinity / vLLM / Ollama). A
 chat LLM is only needed for the opt-in extras (HyDE, LLM metadata extraction,
 Contextual Retrieval, community reports).
 
+One knob picks the deployment shape: **`ENGRAM_MODE`** (default **`base`**).
+
 ```bash
 # 1. configuration
 cp .env.example .env          # fill in your endpoint URLs
 
-# 2. everything: Neo4j (incl. Graph Data Science) + the API service
+# 2. base mode (the default): the API on the EMBEDDED engramdb store.
+#    No database service at all — the store runs in-process, persisted to a
+#    named volume, fastest at every scale (ENGRAMDB_QUANTIZATION=b1 cuts
+#    vector memory ~32× at parity quality).
 docker compose up -d --build
 ```
 
-Prefer Postgres? Run the pgvector backend instead (graph-lite: sequence and
+Want the **graph extras** (Leiden community layer, structured-entity graph)?
+Switch the mode and let compose start Neo4j too:
+
+```bash
+# in .env:  ENGRAM_MODE=graph  and  COMPOSE_PROFILES=graph
+docker compose up -d --build
+```
+
+Prefer Postgres? `ENGRAM_MODE=postgres` runs pgvector (graph-lite: sequence and
 keyword siblings via SQL, no community layer or entity graph):
 
 ```bash
 docker compose --profile pgvector up -d postgres
-STORE_BACKEND=pgvector docker compose up -d --build api
-```
-
-Want **zero servers**? The embedded `engramdb` backend runs the store in-process —
-no database to deploy, fastest at every scale, and `ENGRAMDB_QUANTIZATION=b1` cuts
-vector memory ~32×, all at parity quality:
-
-```bash
-STORE_BACKEND=engramdb docker compose up -d --build api
+docker compose up -d --build api        # with ENGRAM_MODE=postgres in .env
 ```
 
 The API is now listening on `localhost:8088`. Endpoints running on the Docker
 host itself are reachable from inside the containers as
 `http://host.docker.internal:<port>`. Use that instead of `localhost` in
 `.env`.
+
+**No server at all — base layer as a library.** The core pipeline + embedded
+store import directly (`pip install -r requirements-core.txt`: no FastAPI, no
+database drivers):
+
+```python
+import asyncio, httpx
+from app.config import Settings
+from app.ingest import ingest_document
+from app.search import search
+from app.store import create_store
+
+async def main():
+    settings = Settings()                    # ENGRAM_MODE=base → embedded store
+    store = create_store(settings)
+    await store.connect(); await store.init_schema()
+    async with httpx.AsyncClient() as http:  # reaches embeddings + reranker
+        await ingest_document(store, http, "the text...", title="notes")
+        for hit in await search(store, http, "what did the notes say?"):
+            print(hit.rerank_score, hit.text[:80])
+
+asyncio.run(main())
+```
 
 Vector indexes, constraints and the fulltext index are created automatically
 on startup. `EMBEDDING_DIM` must match your embedding model; changing it
@@ -523,7 +551,7 @@ a default that reproduces the pipeline above, so nothing moves until you opt in.
 | **Router** | auto-pick a preset per query (`heuristic` built in), or off | register on `ROUTERS`, set `ROUTER_STRATEGY` |
 | **Reranker** | a different cross-encoder/provider, the cheap `colbert` late-interaction option, or off | register on `RERANKERS`, set `RERANKER_STRATEGY` / `RERANKER_ENABLED` |
 | **Graph profile** | project domain entity nodes/relations into the community-detection graph | `GRAPH_PROFILE` JSON |
-| **Store backend** | Neo4j (default), PostgreSQL + pgvector, or the embedded **engramdb** (in-process, fastest, b1 32× memory) | register on `STORES`, set `STORE_BACKEND` |
+| **Store backend** | the embedded **engramdb** (default — in-process, fastest, b1 32× memory), Neo4j, or PostgreSQL + pgvector | `ENGRAM_MODE` (`base`/`graph`/`postgres`), or register on `STORES` + `STORE_BACKEND` |
 
 Two capabilities make *special graphs* (not just documents) first-class:
 
@@ -642,11 +670,12 @@ docker compose -f bench/docker-compose.yml -f bench/docker-compose.gpu.yml run -
 
 ## Design principles
 
-- **One store by default, but pluggable.** Neo4j is the graph *and* the vector
-  store: no second database to sync, no drift between "what's related" and
-  "what's similar". When you'd rather consolidate on Postgres, a `pgvector`
-  backend slots in behind the same `Store` seam (graph-lite: vector + fulltext +
-  sequence/keyword siblings; no community layer or entity graph).
+- **One store by default, but pluggable.** The default is the embedded
+  `engramdb` — graph *and* vectors in-process, nothing to deploy or sync. Need
+  the community layer or entity graph? `ENGRAM_MODE=graph` swaps in Neo4j
+  behind the same `Store` seam; consolidating on Postgres, `pgvector`
+  (graph-lite: vector + fulltext + sequence/keyword siblings; no community
+  layer or entity graph).
 - **Bring your own models *and* store.** Embeddings, LLM and reranker are plain
   OpenAI-compatible HTTP endpoints; the backing store is `STORE_BACKEND`
   (`neo4j`, `pgvector`, or the embedded `engramdb` — no server). Local, on-prem,

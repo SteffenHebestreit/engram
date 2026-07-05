@@ -7,11 +7,35 @@ from app.store import Store, create_store
 from app.store_neo4j import Neo4jStore
 
 
-def test_create_store_defaults_to_neo4j():
-    store = create_store(Settings())
+def test_create_store_defaults_to_embedded_engramdb():
+    # ENGRAM_MODE defaults to "base" = base-layer-only on the embedded store
+    from app.store_engramdb import EngramDBStore
+
+    settings = Settings()
+    assert settings.engram_mode == "base"
+    assert settings.store_backend == "engramdb"
+    store = create_store(settings)
+    assert isinstance(store, EngramDBStore)
+    assert isinstance(store, Store)
+
+
+def test_graph_mode_selects_neo4j():
+    settings = Settings(engram_mode="graph")
+    assert settings.store_backend == "neo4j"
+    store = create_store(settings)
     assert isinstance(store, Neo4jStore)
     # the Neo4j store satisfies the runtime-checkable Store protocol
     assert isinstance(store, Store)
+
+
+def test_explicit_store_backend_overrides_mode():
+    settings = Settings(engram_mode="base", store_backend="neo4j")
+    assert settings.store_backend == "neo4j"
+
+
+def test_unknown_mode_is_rejected():
+    with pytest.raises(ValueError, match="ENGRAM_MODE"):
+        Settings(engram_mode="turbo")
 
 
 def test_pgvector_backend_is_selectable():
