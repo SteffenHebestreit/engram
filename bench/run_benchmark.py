@@ -118,10 +118,10 @@ def install_local_models():
         scores = reranker.predict([(query, t) for t in texts])
         return [float(s) for s in scores]
 
-    import app.embeddings as emb_mod
-    import app.ingest as ingest_mod
-    import app.search as search_mod
-    from app.rerank import RERANKERS
+    import app.core.embeddings as emb_mod
+    import app.core.ingest as ingest_mod
+    import app.core.search as search_mod
+    from app.core.rerank import RERANKERS
 
     emb_mod.embed_texts = embed_texts
     emb_mod.embed_text = embed_text
@@ -148,9 +148,9 @@ async def main():
     install_local_models()
 
     from app.config import get_settings
-    from app.ingest import ingest_document
-    from app.search import search
-    from app.store import create_store
+    from app.core.ingest import ingest_document
+    from app.core.search import search
+    from app.stores.store import create_store
 
     store = create_store(get_settings())
     await store.connect()

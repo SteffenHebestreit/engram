@@ -1,5 +1,5 @@
-from app import embeddings as emb_mod
 from app.config import Settings
+from app.core import embeddings as emb_mod
 
 
 class FakeResponse:

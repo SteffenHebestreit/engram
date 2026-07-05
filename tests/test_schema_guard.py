@@ -1,8 +1,8 @@
 import pytest
 
-from app import schema
-from app.channels import VectorChannel
 from app.config import Settings
+from app.core import schema
+from app.core.channels import VectorChannel
 
 
 def test_signature_stable_and_changes_with_index_affecting_config():

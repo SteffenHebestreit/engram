@@ -54,6 +54,18 @@ All notable changes to **engram**. Format loosely follows
   bench/PENDING.md).
 
 ### Changed
+- **The 3-layer package split.** `app/` is now physically layered:
+  `app/core/` (the base RAG/memory logic — store-agnostic, server-free, the
+  base-layer-only library surface), `app/stores/` (the `Store` protocol +
+  the engramdb/neo4j/pgvector backends), `app/interfaces/` (the FastAPI API
+  and the MCP adapter); `app/config.py` stays top-level as the shared
+  settings surface. Public entrypoints are unchanged — `uvicorn app.main:app`
+  and `python -m app.mcp_server` keep working via thin shims (the Dockerfile
+  now uses the canonical `app.interfaces.main:app`) — but **direct module
+  imports move**: `app.search` → `app.core.search`, `app.store` →
+  `app.stores.store`, `app.graph` → `app.stores.graph`, etc. Plugin
+  registries, entry points (`engram.plugins`), env vars and the HTTP/MCP
+  APIs are untouched.
 - **BREAKING (deploy): the default backend is now the embedded `engramdb`**
   (via `ENGRAM_MODE=base`), and compose no longer starts Neo4j by default —
   `docker compose up -d --build` now boots the API alone, persisting the

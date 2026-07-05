@@ -9,7 +9,7 @@ COPY app ./app
 COPY scripts ./scripts
 
 EXPOSE 8088
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8088"]
+CMD ["uvicorn", "app.interfaces.main:app", "--host", "0.0.0.0", "--port", "8088"]
 
 # --- test image: dev dependencies + the test suite ---
 FROM base AS test

@@ -11,9 +11,9 @@ import asyncio
 
 import httpx
 
-from app.community import build_communities
 from app.config import get_settings
-from app.store import create_store
+from app.core.community import build_communities
+from app.stores.store import create_store
 
 
 async def main() -> None:

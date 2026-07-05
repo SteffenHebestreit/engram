@@ -1,6 +1,6 @@
 import math
 
-from app.scoring import (
+from app.core.scoring import (
     median_proximity_scores,
     numeric_conflict,
     recency_blend,

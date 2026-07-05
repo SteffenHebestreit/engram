@@ -25,9 +25,9 @@ import json
 import re
 from typing import Any, Mapping
 
-# tenant_scopes moved to app/scopes.py (core-layer home — the search pipeline
+# tenant_scopes moved to app/core/scopes.py (core-layer home — the search pipeline
 # needs it too); re-exported so the backends keep one import site.
-from .scopes import tenant_scopes  # noqa: F401
+from ..core.scopes import tenant_scopes  # noqa: F401
 
 _IDENTIFIER_RE = re.compile(r"[^A-Za-z0-9_]")
 

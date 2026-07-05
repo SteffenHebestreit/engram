@@ -1,6 +1,6 @@
 import math
 
-from app.eval import (
+from app.core.eval import (
     attribute_channels,
     average_precision,
     bootstrap_ci,
@@ -115,8 +115,8 @@ def test_evaluate_combines_metrics_and_attribution():
 
 
 async def test_run_evaluation_calls_search_per_case(monkeypatch):
-    from app import eval as eval_mod
-    from app import search as search_mod
+    from app.core import eval as eval_mod
+    from app.core import search as search_mod
 
     canned = {
         "alpha": [{"document_id": "a", "channels": ["content", "sparse"]}],

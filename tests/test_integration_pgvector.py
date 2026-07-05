@@ -14,13 +14,15 @@ import hashlib
 import numpy as np
 import pytest
 
-from app import ingest as ingest_mod, rerank as rerank_mod, search as search_mod
-from app.channels import resolve_vector_channels
-from app.chunking import get_chunker
 from app.config import get_settings
-from app.ingest import compute_document_id
-from app.llm import ExtractionResult
-from app.store_pgvector import PgvectorStore
+from app.core import ingest as ingest_mod
+from app.core import rerank as rerank_mod
+from app.core import search as search_mod
+from app.core.channels import resolve_vector_channels
+from app.core.chunking import get_chunker
+from app.core.ingest import compute_document_id
+from app.core.llm import ExtractionResult
+from app.stores.store_pgvector import PgvectorStore
 
 SETTINGS = get_settings()
 DIM = SETTINGS.embedding_dim

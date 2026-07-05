@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from app import mcp_server
+from app.interfaces import mcp_server
 
 
 class _Resp:

@@ -4,8 +4,9 @@ from typing import Any
 
 from neo4j import AsyncDriver, AsyncGraphDatabase
 
-from .channels import resolve_vector_channels
-from .config import get_settings
+from ..config import get_settings
+from ..core.channels import resolve_vector_channels
+from ..core.schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
 
 # Extracted clusters, re-exported so existing callers and test monkeypatch seams
 # (graph.get_chunk_recency, graph.detect_communities, ...) keep resolving
@@ -26,7 +27,6 @@ from .graph_feedback import (  # noqa: F401 — re-exported names
     get_near_dup_links,
     record_feedback,
 )
-from .schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
 from .store_common import (
     coerce_sparse_weights,
     removal_deleted,
@@ -43,7 +43,7 @@ log = logging.getLogger(__name__)
 
 FULLTEXT_INDEX = "chunk_fulltext"
 
-# marker node holding the index schema signature (see app/schema.py)
+# marker node holding the index schema signature (see app/core/schema.py)
 SCHEMA_META_ID = "schema"
 
 

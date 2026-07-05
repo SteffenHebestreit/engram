@@ -18,11 +18,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, Protocol, runtime_checkable
 
-from .registry import Registry
+from ..core.registry import Registry
 
 if TYPE_CHECKING:
-    from .channels import VectorChannel
-    from .config import Settings
+    from ..config import Settings
+    from ..core.channels import VectorChannel
 
 
 @runtime_checkable

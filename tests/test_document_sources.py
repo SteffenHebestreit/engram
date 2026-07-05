@@ -1,6 +1,6 @@
 import pytest
 
-from app import graph
+from app.stores import graph
 
 
 class _Result:

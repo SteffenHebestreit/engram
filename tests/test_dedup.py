@@ -1,9 +1,9 @@
 """Memory write-path: non-destructive near-duplicate linking + collapse (M1)."""
 
-from app import ingest as ingest_mod
-from app import search as search_mod
 from app.config import Settings
-from app.llm import ExtractionResult
+from app.core import ingest as ingest_mod
+from app.core import search as search_mod
+from app.core.llm import ExtractionResult
 
 
 class _LinkStore:

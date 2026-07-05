@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from .registry import Registry
 
 if TYPE_CHECKING:
-    from .config import Settings
+    from ..config import Settings
     from .llm import ExtractionResult
 
 

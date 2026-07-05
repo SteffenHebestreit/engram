@@ -131,14 +131,14 @@ async def main():
     async def local_rerank(client, query, texts):
         return [float(s) for s in reranker.predict([(query, t) for t in texts])] if texts else []
 
-    import app.embeddings as emb_mod
-    import app.ingest as ingest_mod
-    import app.search as search_mod
+    import app.core.embeddings as emb_mod
+    import app.core.ingest as ingest_mod
+    import app.core.search as search_mod
     from app.config import get_settings
-    from app.ingest import ingest_document
-    from app.rerank import RERANKERS
-    from app.search import search
-    from app.store import create_store
+    from app.core.ingest import ingest_document
+    from app.core.rerank import RERANKERS
+    from app.core.search import search
+    from app.stores.store import create_store
 
     emb_mod.embed_texts = ingest_mod.embed_texts = search_mod.embed_texts = embed_texts
     emb_mod.embed_text = search_mod.embed_text = embed_text

@@ -16,7 +16,7 @@ must be a tunable search-shaping field (enforced at import below).
 
 from __future__ import annotations
 
-from .config import SEARCH_TUNABLE_FIELDS
+from ..config import SEARCH_TUNABLE_FIELDS
 
 # Each preset's keys must all be in SEARCH_TUNABLE_FIELDS. Values are starting
 # points — tune them to your corpus.

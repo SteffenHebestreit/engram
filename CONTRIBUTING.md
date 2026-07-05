@@ -32,13 +32,13 @@ pass before opening a PR.
   for comparative claims, significance-tested (bootstrap CIs + paired tests, as in
   `bench/compare.py`). No un-verified superiority claims.
 - **New store backends** register on `STORES` and implement the `Store` protocol
-  (`app/store.py`); new pipeline stages register on their strategy registries
-  (`app/pipeline.py`, `app/rerank.py`).
+  (`app/stores/store.py`); new pipeline stages register on their strategy registries
+  (`app/core/pipeline.py`, `app/core/rerank.py`).
 - **Opt-in by default** for new signals/features (a flag in `app/config.py` +
   `SEARCH_TUNABLE_FIELDS` if it's search-time), so the default pipeline is stable.
 
 ## Reporting issues
 
-Include the engram version (`GET /` or `app/main.py`), the `STORE_BACKEND`, and a
+Include the engram version (`GET /` or `app/interfaces/main.py`), the `STORE_BACKEND`, and a
 minimal repro. For retrieval-quality reports, a small golden set you can run
 through `POST /eval` is ideal.

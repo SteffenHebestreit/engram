@@ -59,9 +59,9 @@ async def main():
 
     install_local_models()
     from app.config import get_settings
-    from app.ingest import ingest_document
-    from app.search import search
-    from app.store import create_store
+    from app.core.ingest import ingest_document
+    from app.core.search import search
+    from app.stores.store import create_store
 
     store = create_store(get_settings())
     await store.connect()

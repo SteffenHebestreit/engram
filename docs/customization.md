@@ -16,11 +16,11 @@ There are two levels:
 
 ## The registry pattern
 
-Each pluggable stage owns a `Registry` ([app/registry.py](../app/registry.py)).
+Each pluggable stage owns a `Registry` ([app/core/registry.py](../app/core/registry.py)).
 A built-in default registers under a string key; `Settings` selects one by key.
 
 ```python
-from app.chunking import CHUNKERS
+from app.core.chunking import CHUNKERS
 
 @CHUNKERS.register("semantic")
 def semantic_chunker(text, settings):
@@ -43,13 +43,13 @@ skipped, never fatal).
 
 | Stage | Registry | Config key | Default | File |
 |---|---|---|---|---|
-| Chunking | `CHUNKERS` | `CHUNK_STRATEGY` | `fixed` | [app/chunking.py](../app/chunking.py) |
-| Metadata extraction | `EXTRACTORS` | `METADATA_EXTRACTOR` | `yake` (no-LLM; `default`=LLM, `none`) | [app/llm.py](../app/llm.py) |
-| Channel embed-source | `CHANNEL_SOURCES` | (per channel `source`) | `text`/`summary`/`keywords` | [app/channels.py](../app/channels.py) |
-| Score fusion | `FUSIONS` | `FUSION_STRATEGY` | `dbsf_convex` | [app/pipeline.py](../app/pipeline.py) |
-| Graph expansion | `EXPANDERS` | `EXPANDER_STRATEGY` | `sequence_keyword` | [app/pipeline.py](../app/pipeline.py) |
-| Graph proximity | `PROXIMITIES` | `GRAPH_PROXIMITY_MODE` | `decay` (only built-in) | [app/pipeline.py](../app/pipeline.py) |
-| Reranker | `RERANKERS` | `RERANKER_STRATEGY` | `http` | [app/rerank.py](../app/rerank.py) |
+| Chunking | `CHUNKERS` | `CHUNK_STRATEGY` | `fixed` | [app/core/chunking.py](../app/core/chunking.py) |
+| Metadata extraction | `EXTRACTORS` | `METADATA_EXTRACTOR` | `yake` (no-LLM; `default`=LLM, `none`) | [app/core/llm.py](../app/core/llm.py) |
+| Channel embed-source | `CHANNEL_SOURCES` | (per channel `source`) | `text`/`summary`/`keywords` | [app/core/channels.py](../app/core/channels.py) |
+| Score fusion | `FUSIONS` | `FUSION_STRATEGY` | `dbsf_convex` | [app/core/pipeline.py](../app/core/pipeline.py) |
+| Graph expansion | `EXPANDERS` | `EXPANDER_STRATEGY` | `sequence_keyword` | [app/core/pipeline.py](../app/core/pipeline.py) |
+| Graph proximity | `PROXIMITIES` | `GRAPH_PROXIMITY_MODE` | `decay` (only built-in) | [app/core/pipeline.py](../app/core/pipeline.py) |
+| Reranker | `RERANKERS` | `RERANKER_STRATEGY` | `http` | [app/core/rerank.py](../app/core/rerank.py) |
 
 ### Chunker
 `(text: str, settings: Settings) -> list[str]`. The default is a
@@ -117,7 +117,7 @@ cross-encoder round trip entirely (same fused-score fallback).
 
 ## Storage backends
 
-The whole data layer sits behind a `Store` protocol ([app/store.py](../app/store.py)),
+The whole data layer sits behind a `Store` protocol ([app/stores/store.py](../app/stores/store.py)),
 selected by `STORE_BACKEND` through the `STORES` registry — same pattern as the
 pipeline seams, so a third-party backend can register via `engram.plugins`.
 
@@ -129,7 +129,7 @@ overrides the mode.
 |---|---|---|
 | Neo4j | `neo4j` (mode `graph`) | graph + vector in one store; structured-entity ingest; GDS-backed community synthesis |
 | pgvector | `pgvector` (mode `postgres`) | PostgreSQL + pgvector: vector (HNSW/cosine) + fulltext (`tsvector`) + sequence/keyword siblings |
-| Engram-DB | `engramdb` (mode `base` — **the default**) | **Embedded, no server** ([app/store_engramdb.py](../app/store_engramdb.py)): in-process vector + BM25 + **native-adjacency** graph (NEXT_CHUNK / keyword) + decay. Purpose-built from the evaluation — only the parts that pull their weight, none of the overhead. Prototype: brute-force ANN + optional pickle snapshot (`ENGRAMDB_PATH`); **no** community synthesis or structured-entity graph. See [engram-db.md](engram-db.md). |
+| Engram-DB | `engramdb` (mode `base` — **the default**) | **Embedded, no server** ([app/stores/store_engramdb.py](../app/stores/store_engramdb.py)): in-process vector + BM25 + **native-adjacency** graph (NEXT_CHUNK / keyword) + decay. Purpose-built from the evaluation — only the parts that pull their weight, none of the overhead. Prototype: brute-force ANN + optional pickle snapshot (`ENGRAMDB_PATH`); **no** community synthesis or structured-entity graph. See [engram-db.md](engram-db.md). |
 
 All share the exact same retrieval pipeline and scoring math; they differ only in
 capabilities a given backend can't (or deliberately doesn't) provide:
@@ -153,7 +153,7 @@ pgvector integration tests both run. A custom backend implements the `Store`
 protocol and registers a factory:
 
 ```python
-from app.store import STORES
+from app.stores.store import STORES
 
 @STORES.register("mybackend")
 def _make(settings):
@@ -262,7 +262,7 @@ properties travel as query parameters.
 
 ### 2. Declare them in a graph profile
 
-A `GRAPH_PROFILE` ([app/profiles.py](../app/profiles.py)) lists the node labels
+A `GRAPH_PROFILE` ([app/core/profiles.py](../app/core/profiles.py)) lists the node labels
 and relationships the GDS community projection should span, so Leiden community
 detection clusters through your entities:
 
@@ -328,7 +328,7 @@ the process-wide settings.
 
 ### Presets
 
-A `preset` key selects a named bundle of tunable overrides ([app/presets.py](../app/presets.py)):
+A `preset` key selects a named bundle of tunable overrides ([app/core/presets.py](../app/core/presets.py)):
 `cheap` (no reranker, shallower channels), `balanced` (the defaults),
 `max_quality` (HyDE on, wider recall + diversity + deeper rerank). Explicit
 fields override the preset; a process-wide default comes from `SEARCH_PRESET`.

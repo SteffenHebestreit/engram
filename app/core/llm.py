@@ -7,7 +7,7 @@ from typing import Protocol
 
 import httpx
 
-from .config import get_settings
+from ..config import get_settings
 from .registry import Registry
 
 log = logging.getLogger(__name__)

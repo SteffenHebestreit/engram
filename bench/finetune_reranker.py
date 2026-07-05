@@ -77,13 +77,13 @@ def main() -> None:
 
     import numpy as np
     from datasets import Dataset
+    from sentence_transformers import SentenceTransformer
     from sentence_transformers.cross_encoder import (
         CrossEncoder,
         CrossEncoderTrainer,
         CrossEncoderTrainingArguments,
     )
     from sentence_transformers.cross_encoder.losses import MultipleNegativesRankingLoss
-    from sentence_transformers import SentenceTransformer
 
     from bench.compare import ensure_dataset, load_jsonl, load_qrels
 

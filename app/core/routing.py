@@ -4,7 +4,7 @@ The 2026 consensus (GraphRAG-DRIFT, HippoRAG-2's "no simple-QA regression",
 production RAG guides) is that one pipeline depth doesn't fit every query: a
 factoid shouldn't pay for the widest recall + deepest rerank, and a thematic or
 multi-hop question shouldn't be answered by the shallow path. A router classifies
-the query and selects a **preset** (see app/presets.py), so a caller — typically
+the query and selects a **preset** (see app/core/presets.py), so a caller — typically
 an agent hitting `/search` — gets the right shape automatically instead of
 hand-tuning every call.
 
@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Callable
 from .registry import Registry
 
 if TYPE_CHECKING:
-    from .config import Settings
+    from ..config import Settings
 
 # A router maps (query, settings) -> (route_label, preset_name). The label is for
 # provenance/diagnostics; the preset name flows through the normal preset/tuning

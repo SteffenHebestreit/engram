@@ -4,14 +4,14 @@ from typing import TYPE_CHECKING
 
 import httpx
 
+from ..config import get_settings
 from .channels import get_channel_source, resolve_vector_channels
 from .chunking import get_chunker
-from .config import get_settings
 from .embeddings import embed_texts
 from .llm import ExtractionResult, generate_chunk_context, get_extractor
 
 if TYPE_CHECKING:
-    from .store import Store
+    from ..stores.store import Store
 
 
 def compute_document_id(

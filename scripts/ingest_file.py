@@ -12,8 +12,8 @@ from pathlib import Path
 import httpx
 
 from app.config import get_settings
-from app.ingest import ingest_document
-from app.store import create_store
+from app.core.ingest import ingest_document
+from app.stores.store import create_store
 
 
 async def main() -> None:

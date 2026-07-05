@@ -1,7 +1,7 @@
 import pytest
 
-from app import graph
-from app.store_common import sanitize_identifier
+from app.stores import graph
+from app.stores.store_common import sanitize_identifier
 
 
 def test_sanitize_identifier_strips_and_rejects_empty():

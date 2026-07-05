@@ -1,9 +1,9 @@
-"""Unit tests for community-synthesis orchestration (app/community.py)."""
+"""Unit tests for community-synthesis orchestration (app/core/community.py)."""
 
 import pytest
 
-from app import community as community_mod
-from app.community import _top_keywords, build_communities, search_communities
+from app.core import community as community_mod
+from app.core.community import _top_keywords, build_communities, search_communities
 
 
 def test_top_keywords_ranks_by_frequency():

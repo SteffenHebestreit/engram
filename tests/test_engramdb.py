@@ -10,14 +10,14 @@ import hashlib
 
 import numpy as np
 
-from app import ingest as ingest_mod
-from app import rerank as rerank_mod
-from app import search as search_mod
-from app.channels import resolve_vector_channels
-from app.chunking import get_chunker
 from app.config import get_settings
-from app.llm import ExtractionResult
-from app.store_engramdb import EngramDBStore
+from app.core import ingest as ingest_mod
+from app.core import rerank as rerank_mod
+from app.core import search as search_mod
+from app.core.channels import resolve_vector_channels
+from app.core.chunking import get_chunker
+from app.core.llm import ExtractionResult
+from app.stores.store_engramdb import EngramDBStore
 
 SETTINGS = get_settings()
 DIM = SETTINGS.embedding_dim
@@ -166,7 +166,7 @@ async def test_b1_rescore_shortlist_is_load_bearing():
     misses true top-k that 16x recovers) and (b) 16x recovers the bulk of the
     EXACT brute-force top-k. This refutes the 'near-circular cluster test' critique:
     here a narrow shortlist genuinely fails, so the rescore is doing real work."""
-    import app.store_engramdb as m
+    import app.stores.store_engramdb as m
 
     rng = np.random.RandomState(1)
     n, k = 400, 10

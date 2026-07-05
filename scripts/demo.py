@@ -14,9 +14,9 @@ from pathlib import Path
 import httpx
 
 from app.config import get_settings
-from app.ingest import ingest_document
-from app.search import search
-from app.store import create_store
+from app.core.ingest import ingest_document
+from app.core.search import search
+from app.stores.store import create_store
 
 SAMPLE_TEXT = """\
 Graph databases store data as nodes and relationships instead of tables. \

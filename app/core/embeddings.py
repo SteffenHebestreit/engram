@@ -2,7 +2,7 @@ import asyncio
 
 import httpx
 
-from .config import get_settings
+from ..config import get_settings
 
 
 async def embed_texts(client: httpx.AsyncClient, texts: list[str]) -> list[list[float]]:

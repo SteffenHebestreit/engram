@@ -20,12 +20,12 @@ from typing import TYPE_CHECKING
 import httpx
 import numpy as np
 
-from .config import get_settings
+from ..config import get_settings
 from .embeddings import embed_text
 from .llm import generate_community_report
 
 if TYPE_CHECKING:
-    from .store import Store
+    from ..stores.store import Store
 
 
 def _top_keywords(keyword_lists: list[list[str]], limit: int = 8) -> list[str]:

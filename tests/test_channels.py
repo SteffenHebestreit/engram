@@ -1,13 +1,13 @@
-from app import graph
-from app import ingest as ingest_mod
-from app.channels import (
+from app.config import Settings
+from app.core import ingest as ingest_mod
+from app.core.channels import (
     VectorChannel,
     get_channel_source,
     resolve_vector_channels,
 )
-from app.config import Settings
-from app.llm import ExtractionResult
-from app.store_neo4j import Neo4jStore
+from app.core.llm import ExtractionResult
+from app.stores import graph
+from app.stores.store_neo4j import Neo4jStore
 
 
 def test_default_channels_match_legacy_shape():

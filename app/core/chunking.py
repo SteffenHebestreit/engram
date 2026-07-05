@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Protocol
 from .registry import Registry
 
 if TYPE_CHECKING:
-    from .config import Settings
+    from ..config import Settings
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 

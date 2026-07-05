@@ -9,7 +9,7 @@ already run Postgres. It keeps engram's retrieval model intact in SQL:
   * HAS_KEYWORD siblings-> a `chunk_keywords` join table (shared keyword counts)
 
 Graph proximity is the standard per-hop decay (the only built-in — see
-app/pipeline.py). Structured-entity ingest (arbitrary typed nodes + relations)
+app/core/pipeline.py). Structured-entity ingest (arbitrary typed nodes + relations)
 and community synthesis are Neo4j-only and unsupported here.
 
 The dict shapes returned by every read mirror the Neo4j backend, so the
@@ -23,8 +23,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .channels import resolve_vector_channels
-from .schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
+from ..core.channels import resolve_vector_channels
+from ..core.schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
 from .store import STORES
 from .store_common import (
     coerce_sparse_weights,
@@ -39,8 +39,8 @@ from .store_common import (
 )
 
 if TYPE_CHECKING:
-    from .channels import VectorChannel
-    from .config import Settings
+    from ..config import Settings
+    from ..core.channels import VectorChannel
 
 log = logging.getLogger(__name__)
 
@@ -798,7 +798,7 @@ class PgvectorStore:
     # ── internals ────────────────────────────────────────────────────────────
     @staticmethod
     def _settings() -> "Settings":
-        from .config import get_settings
+        from ..config import get_settings
 
         return get_settings()
 

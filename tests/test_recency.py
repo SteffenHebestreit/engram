@@ -11,11 +11,12 @@ import hashlib
 import numpy as np
 import pytest
 
-from app import graph, ingest as ingest_mod
 from app.config import get_settings
-from app.llm import ExtractionResult
-from app.store_neo4j import Neo4jStore
-from app.store_pgvector import PgvectorStore
+from app.core import ingest as ingest_mod
+from app.core.llm import ExtractionResult
+from app.stores import graph
+from app.stores.store_neo4j import Neo4jStore
+from app.stores.store_pgvector import PgvectorStore
 
 SETTINGS = get_settings()
 DIM = SETTINGS.embedding_dim

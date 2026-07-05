@@ -2,12 +2,12 @@ import hashlib
 
 import pytest
 
-import app.ingest as ingest_mod
-from app import graph
+import app.core.ingest as ingest_mod
 from app.config import Settings
-from app.ingest import compute_document_id
-from app.llm import ExtractionResult
-from app.store_neo4j import Neo4jStore
+from app.core.ingest import compute_document_id
+from app.core.llm import ExtractionResult
+from app.stores import graph
+from app.stores.store_neo4j import Neo4jStore
 
 
 def test_content_addressed_id_is_deterministic():

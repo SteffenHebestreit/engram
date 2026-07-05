@@ -2,7 +2,7 @@ from typing import Awaitable, Callable
 
 import httpx
 
-from .config import get_settings
+from ..config import get_settings
 from .registry import Registry
 
 # A reranker scores `texts` against `query`, returning one score per text in

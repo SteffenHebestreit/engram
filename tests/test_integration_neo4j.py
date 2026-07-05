@@ -12,11 +12,14 @@ import hashlib
 import numpy as np
 import pytest
 
-from app import graph, ingest as ingest_mod, rerank as rerank_mod, search as search_mod
-from app.community import build_communities
 from app.config import get_settings
-from app.llm import ExtractionResult
-from app.store_neo4j import Neo4jStore
+from app.core import ingest as ingest_mod
+from app.core import rerank as rerank_mod
+from app.core import search as search_mod
+from app.core.community import build_communities
+from app.core.llm import ExtractionResult
+from app.stores import graph
+from app.stores.store_neo4j import Neo4jStore
 
 DIM = get_settings().embedding_dim
 
@@ -152,7 +155,7 @@ async def test_ingest_and_search_end_to_end(monkeypatch):
                 assert ch in known or ch.startswith("graph:")
 
         # end-to-end eval harness over a golden set: topic-0 query -> chunk 0's doc
-        from app.eval import run_evaluation
+        from app.core.eval import run_evaluation
 
         report = await run_evaluation(
             store, None, {"e1": {doc_id: 1}}, {"e1": "what is topic zero?"}, ks=(5,)

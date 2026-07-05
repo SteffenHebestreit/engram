@@ -1,4 +1,4 @@
-from app.chunking import chunk_text
+from app.core.chunking import chunk_text
 
 
 def test_short_text_single_chunk():

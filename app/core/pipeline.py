@@ -20,9 +20,9 @@ from .registry import Registry
 from .scoring import dbsf_normalize
 
 if TYPE_CHECKING:
+    from ..config import Settings
+    from ..stores.store import Store
     from .channels import VectorChannel
-    from .config import Settings
-    from .store import Store
 
 log = logging.getLogger(__name__)
 

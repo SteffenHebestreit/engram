@@ -60,8 +60,8 @@ except Exception:  # pragma: no cover - falls back to exact matmul
     _USEARCH = False
 
 if TYPE_CHECKING:
-    from .channels import VectorChannel
-    from .config import Settings
+    from ..config import Settings
+    from ..core.channels import VectorChannel
 
 _TOKEN_RE = re.compile(r"\w+")
 _BM25_K1 = 1.5

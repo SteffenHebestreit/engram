@@ -1,8 +1,8 @@
 """Incremental re-ingest: unchanged chunks reuse stored vectors + metadata."""
 
-from app import ingest as ingest_mod
 from app.config import Settings
-from app.llm import ExtractionResult
+from app.core import ingest as ingest_mod
+from app.core.llm import ExtractionResult
 
 # default channels => these three embedding props per chunk
 PROPS = ["content_embedding", "summary_embedding", "keywords_embedding"]
@@ -171,7 +171,7 @@ async def test_reused_chunk_keeps_contextual_context(monkeypatch):
 async def test_reused_chunk_keeps_sparse_when_endpoint_down(monkeypatch):
     # re-ingest with the sparse endpoint briefly down must NOT wipe the stored
     # sparse weights of unchanged (reused) chunks — only fresh chunks lack them.
-    import app.embeddings as emb_mod
+    import app.core.embeddings as emb_mod
 
     settings = Settings(sparse_enabled=True)
     monkeypatch.setattr(ingest_mod, "get_settings", lambda: settings)

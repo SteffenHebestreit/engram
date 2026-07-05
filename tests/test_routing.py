@@ -1,11 +1,11 @@
-"""Adaptive query routing (app/routing.py): the no-LLM heuristic classifier and
+"""Adaptive query routing (app/core/routing.py): the no-LLM heuristic classifier and
 its integration into search() (enabled by ROUTER_STRATEGY, overridable per call)."""
 
-from app import graph
-from app import search as search_mod
 from app.config import Settings
-from app.routing import get_router
-from app.store_neo4j import Neo4jStore
+from app.core import search as search_mod
+from app.core.routing import get_router
+from app.stores import graph
+from app.stores.store_neo4j import Neo4jStore
 
 R = get_router("heuristic")
 S = Settings()  # hyde_max_query_words = 8

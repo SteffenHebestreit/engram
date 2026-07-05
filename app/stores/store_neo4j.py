@@ -19,8 +19,8 @@ from .store import STORES
 if TYPE_CHECKING:
     from neo4j import AsyncDriver
 
-    from .channels import VectorChannel
-    from .config import Settings
+    from ..config import Settings
+    from ..core.channels import VectorChannel
 
 
 class Neo4jStore:

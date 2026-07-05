@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, field_validator
 
 if TYPE_CHECKING:
-    from .config import Settings
+    from ..config import Settings
 
 # GDS relationship orientations
 _ORIENTATIONS = {"NATURAL", "REVERSE", "UNDIRECTED"}

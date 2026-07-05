@@ -1,7 +1,7 @@
 import pytest
 
 from app.config import SEARCH_TUNABLE_FIELDS, Settings
-from app.presets import PRESETS, apply_preset
+from app.core.presets import PRESETS, apply_preset
 
 
 def test_every_preset_is_tunable_and_resolves():

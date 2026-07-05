@@ -8,10 +8,10 @@ Usage: python -m scripts.check_db
 
 import asyncio
 
-from app import graph
-from app.channels import resolve_vector_channels
 from app.config import get_settings
-from app.store import create_store
+from app.core.channels import resolve_vector_channels
+from app.stores import graph
+from app.stores.store import create_store
 
 
 async def _check_neo4j_indexes(settings) -> None:

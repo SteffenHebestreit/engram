@@ -6,12 +6,12 @@ from typing import TYPE_CHECKING
 import httpx
 import numpy as np
 
+from ..config import get_settings
 from .channels import resolve_vector_channels
-from .config import get_settings
 
 if TYPE_CHECKING:
-    from .config import Settings
-    from .store import Store
+    from ..config import Settings
+    from ..stores.store import Store
 from .embeddings import embed_sparse_text, embed_text, embed_texts
 from .llm import generate_hypothetical_answer
 from .models import SearchResult
@@ -160,7 +160,7 @@ async def search(
         siblings = [s for s in siblings if s.get("tenant_id") in scopes]
 
     # graph proximity per sibling (parallel to `siblings`): per-hop decay from
-    # the seeds (the only built-in — see app/pipeline.py PROXIMITIES)
+    # the seeds (the only built-in — see app/core/pipeline.py PROXIMITIES)
     proximities = await get_proximity(settings.graph_proximity_mode)(
         store, list(seed_scores), siblings, settings
     )

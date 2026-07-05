@@ -2,10 +2,11 @@ import math
 
 import pytest
 
-from app import graph, pipeline
-from app.channels import resolve_vector_channels
 from app.config import Settings
-from app.store_neo4j import Neo4jStore
+from app.core import pipeline
+from app.core.channels import resolve_vector_channels
+from app.stores import graph
+from app.stores.store_neo4j import Neo4jStore
 
 
 def _sib(chunk_id, via, distance, strength):

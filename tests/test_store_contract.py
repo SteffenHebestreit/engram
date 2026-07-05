@@ -10,7 +10,7 @@ rides the integration suites, which self-skip without live services.
 
 import pytest
 
-from app.store_common import (
+from app.stores.store_common import (
     coerce_sparse_weights,
     removal_deleted,
     removal_kept,
@@ -104,7 +104,7 @@ PROPS = ["content_embedding"]
 
 
 def _store():
-    from app.store_engramdb import EngramDBStore
+    from app.stores.store_engramdb import EngramDBStore
 
     return EngramDBStore(None, "f32")
 
@@ -194,8 +194,8 @@ async def _scoped_store():
 
 
 async def test_engramdb_scope_set_vector_and_fulltext_reads():
-    from app.channels import resolve_vector_channels
     from app.config import get_settings
+    from app.core.channels import resolve_vector_channels
 
     store = await _scoped_store()
     content = resolve_vector_channels(get_settings())[0]
@@ -220,7 +220,8 @@ async def test_engramdb_scope_set_vector_and_fulltext_reads():
 
 
 async def test_engramdb_invalidate_document_default_valid_reads(monkeypatch):
-    from app import rerank as rerank_mod, search as search_mod
+    from app.core import rerank as rerank_mod
+    from app.core import search as search_mod
 
     store = await _scoped_store()  # docs: da (alice), ds (shared), db (bob)
 
@@ -260,8 +261,10 @@ async def test_content_addressed_reingest_reinstates_invalidated(monkeypatch):
     # HIGH-severity regression guard: re-ingesting identical (content-addressed)
     # content must reinstate an invalidated document, not stay stuck via the
     # dedup fast path that only registers a new source.
-    from app import ingest as ingest_mod, rerank as rerank_mod, search as search_mod
-    from app.llm import ExtractionResult
+    from app.core import ingest as ingest_mod
+    from app.core import rerank as rerank_mod
+    from app.core import search as search_mod
+    from app.core.llm import ExtractionResult
 
     store = _store()
 
@@ -301,7 +304,8 @@ async def test_content_addressed_reingest_reinstates_invalidated(monkeypatch):
 
 
 async def test_engramdb_scope_set_full_pipeline_and_sibling_gate(monkeypatch):
-    from app import rerank as rerank_mod, search as search_mod
+    from app.core import rerank as rerank_mod
+    from app.core import search as search_mod
 
     store = await _scoped_store()
 

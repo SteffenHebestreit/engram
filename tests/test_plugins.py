@@ -1,9 +1,9 @@
 import pytest
 
-from app.chunking import CHUNKERS, get_chunker
 from app.config import Settings
-from app.llm import EXTRACTORS, extract_metadata, get_extractor
-from app.registry import Registry
+from app.core.chunking import CHUNKERS, get_chunker
+from app.core.llm import EXTRACTORS, extract_metadata, get_extractor
+from app.core.registry import Registry
 
 
 def test_registry_register_and_get():
@@ -98,7 +98,7 @@ class _FakeClient:
 
 
 async def test_extract_metadata_uses_shared_endpoint_by_default(monkeypatch):
-    from app import llm as llm_mod
+    from app.core import llm as llm_mod
 
     monkeypatch.setattr(
         llm_mod, "get_settings",
@@ -116,7 +116,7 @@ async def test_extract_metadata_uses_shared_endpoint_by_default(monkeypatch):
 
 
 async def test_extract_metadata_json_schema_and_extra_body(monkeypatch):
-    from app import llm as llm_mod
+    from app.core import llm as llm_mod
 
     monkeypatch.setattr(
         llm_mod, "get_settings",
@@ -135,7 +135,7 @@ async def test_extract_metadata_json_schema_and_extra_body(monkeypatch):
 
 
 def test_extraction_response_format_branches():
-    from app.llm import _extraction_response_format
+    from app.core.llm import _extraction_response_format
 
     assert _extraction_response_format(Settings())["type"] == "json_object"  # inherit json_mode
     assert _extraction_response_format(Settings(llm_json_mode=False)) is None
@@ -150,7 +150,7 @@ def test_extraction_response_format_branches():
 
 
 async def test_extract_metadata_degrades_to_yake_on_endpoint_error(monkeypatch):
-    from app import llm as llm_mod
+    from app.core import llm as llm_mod
 
     monkeypatch.setattr(
         llm_mod, "get_settings",
@@ -175,7 +175,7 @@ async def test_extract_metadata_degrades_to_yake_on_endpoint_error(monkeypatch):
 
 
 async def test_extract_metadata_handles_null_message_content(monkeypatch):
-    from app import llm as llm_mod
+    from app.core import llm as llm_mod
 
     monkeypatch.setattr(
         llm_mod, "get_settings",
@@ -199,7 +199,7 @@ async def test_extract_metadata_handles_null_message_content(monkeypatch):
 
 
 async def test_separate_extraction_endpoint_does_not_leak_primary_key(monkeypatch):
-    from app import llm as llm_mod
+    from app.core import llm as llm_mod
 
     monkeypatch.setattr(
         llm_mod, "get_settings",
@@ -217,7 +217,7 @@ async def test_separate_extraction_endpoint_does_not_leak_primary_key(monkeypatc
 
 
 async def test_extraction_extra_body_drops_reserved_keys(monkeypatch):
-    from app import llm as llm_mod
+    from app.core import llm as llm_mod
 
     monkeypatch.setattr(
         llm_mod, "get_settings",
@@ -240,7 +240,7 @@ async def test_extraction_extra_body_drops_reserved_keys(monkeypatch):
 
 
 async def test_extract_metadata_prefers_separate_extraction_endpoint(monkeypatch):
-    from app import llm as llm_mod
+    from app.core import llm as llm_mod
 
     monkeypatch.setattr(
         llm_mod, "get_settings",
@@ -260,7 +260,7 @@ async def test_extract_metadata_prefers_separate_extraction_endpoint(monkeypatch
 
 
 async def test_extract_metadata_length_gate_skips_the_llm(monkeypatch):
-    from app import llm as llm_mod
+    from app.core import llm as llm_mod
 
     monkeypatch.setattr(
         llm_mod, "get_settings", lambda: Settings(extraction_min_chars=100)

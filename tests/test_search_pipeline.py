@@ -2,11 +2,11 @@ import math
 
 import pytest
 
-from app import graph
-from app import rerank as rerank_mod
-from app import search as search_mod
 from app.config import Settings
-from app.store_neo4j import Neo4jStore
+from app.core import rerank as rerank_mod
+from app.core import search as search_mod
+from app.stores import graph
+from app.stores.store_neo4j import Neo4jStore
 
 # embeddings chosen so A/B/D/E/F are cohesive and C is the outlier
 CHUNKS = {

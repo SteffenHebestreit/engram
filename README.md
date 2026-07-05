@@ -57,7 +57,8 @@ pgvector).
                                          │
                                          ▼
                ┌─────────────────────────────────────────────┐
-               │                  Neo4j                      │
+               │   the store (embedded engramdb by default,  │
+               │              or Neo4j / pgvector)           │
                │   ●──next──►●──next──►●──next──►●  (order)  │
                │   │         │                   │           │
                │   └────┐    └───┐    ┌──────────┘           │
@@ -300,9 +301,9 @@ database drivers):
 ```python
 import asyncio, httpx
 from app.config import Settings
-from app.ingest import ingest_document
-from app.search import search
-from app.store import create_store
+from app.core.ingest import ingest_document
+from app.core.search import search
+from app.stores.store import create_store
 
 async def main():
     settings = Settings()                    # ENGRAM_MODE=base → embedded store
