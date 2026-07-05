@@ -1,7 +1,12 @@
 """Unit tests for the reranker fine-tune triple miner (B5). The GPU training
 path is exercised offline; this pins the pure hard-negative selection logic."""
 
-from bench.finetune_reranker import mine_triples
+import pytest
+
+# bench/ is dev-only tooling: not shipped in the docker test image (and its
+# heavy deps aren't either), so skip there — runs in a repo checkout.
+_ft = pytest.importorskip("bench.finetune_reranker")
+mine_triples = _ft.mine_triples
 
 
 def test_hard_negatives_are_top_ranked_non_positives():

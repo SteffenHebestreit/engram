@@ -2,8 +2,12 @@
 PRF expansion). The GPU retrieval/rerank is measured offline; this pins the logic."""
 
 import numpy as np
+import pytest
 
-from bench.multi_query_probe import rocchio, rrf_fuse
+# bench/ is dev-only tooling: not shipped in the docker test image (and its
+# heavy deps aren't either), so skip there — runs in a repo checkout.
+_mq = pytest.importorskip("bench.multi_query_probe")
+rocchio, rrf_fuse = _mq.rocchio, _mq.rrf_fuse
 
 
 def test_rrf_rewards_items_ranked_high_across_lists():
