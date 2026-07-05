@@ -14,7 +14,8 @@ tests pin the exact math.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Protocol
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .registry import Registry
 from .scoring import dbsf_normalize
@@ -35,10 +36,10 @@ class Fusion(Protocol):
     def __call__(
         self,
         channel_hits: list[list[dict[str, Any]]],
-        channels: "list[VectorChannel]",
+        channels: list[VectorChannel],
         fulltext_hits: list[dict[str, Any]],
         fulltext_weight: float,
-        settings: "Settings",
+        settings: Settings,
     ) -> dict[str, dict[str, Any]]: ...
 
 
@@ -48,10 +49,10 @@ FUSIONS: Registry[Fusion] = Registry("fusion")
 @FUSIONS.register("dbsf_convex")
 def _fuse_dbsf_convex(
     channel_hits: list[list[dict[str, Any]]],
-    channels: "list[VectorChannel]",
+    channels: list[VectorChannel],
     fulltext_hits: list[dict[str, Any]],
     fulltext_weight: float,
-    settings: "Settings",
+    settings: Settings,
 ) -> dict[str, dict[str, Any]]:
     """DBSF-normalize each channel, then convex-combine: a chunk corroborated
     by several channels outranks a single-channel hit."""
@@ -62,7 +63,7 @@ def _fuse_dbsf_convex(
         hits: list[dict[str, Any]], weight: float, origin: str, name: str
     ) -> None:
         normalized = dbsf_normalize([hit["score"] for hit in hits])
-        for hit, norm_score in zip(hits, normalized):
+        for hit, norm_score in zip(hits, normalized, strict=False):
             cand = candidates.get(hit["id"])
             if cand is None:
                 cand = candidates[hit["id"]] = {
@@ -80,7 +81,7 @@ def _fuse_dbsf_convex(
             if origin == "vector":
                 cand["origin"] = "vector"
 
-    for channel, hits in zip(channels, channel_hits):
+    for channel, hits in zip(channels, channel_hits, strict=False):
         add_channel(hits, channel.weight, "vector", channel.name)
     add_channel(fulltext_hits, fulltext_weight, "fulltext", "fulltext")
 
@@ -104,7 +105,7 @@ EXPANDERS: Registry[Expander] = Registry("expander")
 
 @EXPANDERS.register("sequence_keyword")
 async def _expand_sequence_keyword(
-    store: "Store", seed_ids: list[str], settings: "Settings"
+    store: Store, seed_ids: list[str], settings: Settings
 ) -> list[dict[str, Any]]:
     """Directional NEXT_CHUNK walk + shared-keyword siblings (the document
     profile's traversal)."""
@@ -132,7 +133,7 @@ Proximity = Callable[
 PROXIMITIES: Registry[Proximity] = Registry("proximity")
 
 
-def _decay_proximity(sib: dict[str, Any], settings: "Settings") -> float:
+def _decay_proximity(sib: dict[str, Any], settings: Settings) -> float:
     """Fixed per-hop fade: sequence siblings decay with distance, keyword
     siblings start from a base plus a per-shared-keyword bonus (capped at 3)."""
     if sib["via"] == "sequence":
@@ -146,10 +147,10 @@ def _decay_proximity(sib: dict[str, Any], settings: "Settings") -> float:
 
 @PROXIMITIES.register("decay")
 async def _proximity_decay(
-    store: "Store",
+    store: Store,
     seed_ids: list[str],
     siblings: list[dict[str, Any]],
-    settings: "Settings",
+    settings: Settings,
 ) -> list[float]:
     return [_decay_proximity(sib, settings) for sib in siblings]
 

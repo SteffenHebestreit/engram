@@ -286,7 +286,7 @@ class EngramDBStore:
             count = tenant_fetch_k(k, scopes, self._tenant_overfetch, cap=n)
             m = entry["index"].search(q, count)
             out = []
-            for key, dist in zip(np.atleast_1d(m.keys), np.atleast_1d(m.distances)):
+            for key, dist in zip(np.atleast_1d(m.keys), np.atleast_1d(m.distances), strict=False):
                 i = int(key)
                 if scopes is not None and tenants[i] not in scopes:
                     continue
@@ -441,7 +441,7 @@ class EngramDBStore:
         }
 
     async def vector_search(
-        self, channel: "VectorChannel", embedding: list[float], k: int,
+        self, channel: VectorChannel, embedding: list[float], k: int,
         tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         return [
@@ -687,7 +687,7 @@ class EngramDBStore:
 
 
 @STORES.register("engramdb")
-def _make_engramdb_store(settings: "Settings") -> EngramDBStore:
+def _make_engramdb_store(settings: Settings) -> EngramDBStore:
     return EngramDBStore(
         getattr(settings, "engramdb_path", "") or None,
         getattr(settings, "engramdb_quantization", "f32") or "f32",

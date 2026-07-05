@@ -18,7 +18,8 @@ median-proximity and MMR; the content channel must populate it.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
@@ -47,32 +48,32 @@ CHANNEL_SOURCES: Registry[ChannelSource] = Registry("channel_source")
 
 
 @CHANNEL_SOURCES.register("text")
-def _source_text(chunks: list[str], metadata: "list[ExtractionResult]") -> list[str]:
+def _source_text(chunks: list[str], metadata: list[ExtractionResult]) -> list[str]:
     return chunks
 
 
 @CHANNEL_SOURCES.register("contextual_content")
 def _source_contextual_content(
-    chunks: list[str], metadata: "list[ExtractionResult]"
+    chunks: list[str], metadata: list[ExtractionResult]
 ) -> list[str]:
     """Contextual Retrieval: prepend each chunk's document-situating context to
     the chunk before embedding (falls back to the bare chunk when the context is
     empty, e.g. the LLM was unavailable at ingest)."""
     out = []
-    for chunk, m in zip(chunks, metadata):
+    for chunk, m in zip(chunks, metadata, strict=False):
         ctx = m.context
         out.append(f"{ctx}\n\n{chunk}" if ctx else chunk)
     return out
 
 
 @CHANNEL_SOURCES.register("summary")
-def _source_summary(chunks: list[str], metadata: "list[ExtractionResult]") -> list[str]:
+def _source_summary(chunks: list[str], metadata: list[ExtractionResult]) -> list[str]:
     return [m.summary for m in metadata]
 
 
 @CHANNEL_SOURCES.register("keywords")
 def _source_keywords(
-    chunks: list[str], metadata: "list[ExtractionResult]"
+    chunks: list[str], metadata: list[ExtractionResult]
 ) -> list[str]:
     # fall back to the summary when a chunk produced no keywords
     return [
@@ -84,7 +85,7 @@ def get_channel_source(name: str) -> ChannelSource:
     return CHANNEL_SOURCES.get(name)
 
 
-def resolve_vector_channels(settings: "Settings") -> list[VectorChannel]:
+def resolve_vector_channels(settings: Settings) -> list[VectorChannel]:
     """The active channel set: an explicit ``vector_channels`` override, else
     the built-in channels weighted from the legacy ``*_channel_weight`` settings.
 

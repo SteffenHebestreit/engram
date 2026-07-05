@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 # tenant_scopes moved to app/core/scopes.py (core-layer home — the search pipeline
 # needs it too); re-exported so the backends keep one import site.

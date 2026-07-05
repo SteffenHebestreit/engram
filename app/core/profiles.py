@@ -69,5 +69,5 @@ DEFAULT_PROFILE = GraphProfile(
 )
 
 
-def resolve_profile(settings: "Settings") -> GraphProfile:
+def resolve_profile(settings: Settings) -> GraphProfile:
     return settings.graph_profile or DEFAULT_PROFILE

@@ -31,7 +31,7 @@ from ..core.models import (
 from ..core.observability import configure_logging
 from ..core.registry import load_entrypoints
 from ..core.scoring import retrieval_confidence
-from ..core.search import search
+from ..core.search import fetch_valid_context, search
 from ..stores.store import create_store
 
 
@@ -75,7 +75,7 @@ async def ingest(req: IngestRequest):
             req.tenant_id,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return IngestResponse(document_id=doc_id, chunk_count=chunk_count, keywords=keywords)
 
 
@@ -134,9 +134,9 @@ async def upsert_entities_endpoint(req: EntityUpsertRequest):
             req.label, [item.model_dump() for item in req.items]
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except NotImplementedError as exc:
-        raise HTTPException(status_code=501, detail=str(exc))
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
     return GraphWriteResponse(upserted=n)
 
 
@@ -151,9 +151,9 @@ async def upsert_relations_endpoint(req: RelationUpsertRequest):
             [item.model_dump() for item in req.items],
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except NotImplementedError as exc:
-        raise HTTPException(status_code=501, detail=str(exc))
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
     return GraphWriteResponse(upserted=n)
 
 
@@ -167,7 +167,7 @@ async def rebuild_communities(reports: bool = Query(True)):
             app.state.store, app.state.http, generate_reports=reports
         )
     except NotImplementedError as exc:
-        raise HTTPException(status_code=501, detail=str(exc))
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
     return CommunityBuildResponse(**result)
 
 
@@ -199,7 +199,7 @@ async def search_endpoint(req: SearchRequest):
         )
     except ValueError as exc:
         # e.g. a non-tunable field in req.tuning
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     top, gap = retrieval_confidence([r.rerank_score for r in results])
     return SearchResponse(
         query=req.query,
@@ -234,7 +234,7 @@ async def eval_endpoint(req: EvalRequest):
             tuning=req.tuning,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return EvalResponse(**report)
 
 
@@ -278,22 +278,11 @@ async def chunk_context(
     `/invalidate`, its context is not surfaced (empty `chunks`) unless the caller
     passes `include_invalidated=true` (or the server default enables it). Context
     is intra-document, so this is all-or-nothing on the anchor's document."""
-    store = app.state.store
-    rows = await store.fetch_context(chunk_id, before, after)
+    rows = await fetch_valid_context(
+        app.state.store, chunk_id, before, after, include_invalidated
+    )
     if rows is None:
         raise HTTPException(status_code=404, detail="chunk not found")
-    # honor the same default-valid contract as search: drop context belonging to a
-    # superseded document. The env default applies unless overridden per request.
-    show_invalid = (
-        get_settings().include_invalidated
-        if include_invalidated is None
-        else include_invalidated
-    )
-    invalidated_read = getattr(store, "invalidated_documents", None)
-    if rows and not show_invalid and invalidated_read is not None:
-        invalid = await invalidated_read(sorted({r["doc_id"] for r in rows}))
-        if invalid:
-            rows = [r for r in rows if r["doc_id"] not in invalid]
     return ChunkContextResponse(
         chunk_id=chunk_id,
         chunks=[

@@ -38,7 +38,7 @@ def _top_keywords(keyword_lists: list[list[str]], limit: int = 8) -> list[str]:
 
 
 async def build_communities(
-    store: "Store", http: httpx.AsyncClient | None, generate_reports: bool = True
+    store: Store, http: httpx.AsyncClient | None, generate_reports: bool = True
 ) -> dict:
     """Detect communities, (optionally) write LLM reports, and persist the layer.
 
@@ -82,7 +82,7 @@ async def build_communities(
 
 
 async def search_communities(
-    store: "Store", http: httpx.AsyncClient, query: str, top_k: int = 10
+    store: Store, http: httpx.AsyncClient, query: str, top_k: int = 10
 ) -> list[dict]:
     """Rank the community/theme layer against a query (GraphRAG global search).
 

@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 class Neo4jStore:
     """Implements `Store` by delegating to the `app.graph` Cypher functions."""
 
-    def __init__(self, driver: "AsyncDriver | None" = None) -> None:
+    def __init__(self, driver: AsyncDriver | None = None) -> None:
         # the driver may be injected (tests) or created lazily in connect()
         self._driver = driver
 
@@ -80,7 +80,7 @@ class Neo4jStore:
     # ── retrieval ────────────────────────────────────────────────────────────
     async def vector_search(
         self,
-        channel: "VectorChannel",
+        channel: VectorChannel,
         embedding: list[float],
         k: int,
         tenant_id: str | list[str] | None = None,
@@ -191,5 +191,5 @@ class Neo4jStore:
 
 
 @STORES.register("neo4j")
-def _make_neo4j_store(settings: "Settings") -> Neo4jStore:
+def _make_neo4j_store(settings: Settings) -> Neo4jStore:
     return Neo4jStore()

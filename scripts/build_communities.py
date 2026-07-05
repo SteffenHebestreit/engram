@@ -36,7 +36,7 @@ async def main() -> None:
             title = comm["title"] or "(no report)"
             print(f"  [{comm['member_count']:>3}] {title} — {', '.join(comm['keywords'][:5])}")
     except NotImplementedError as exc:
-        raise SystemExit(f"unsupported: {exc}")
+        raise SystemExit(f"unsupported: {exc}") from exc
     finally:
         await store.close()
 

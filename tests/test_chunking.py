@@ -30,7 +30,7 @@ def test_overlap_between_consecutive_chunks():
     chunks = chunk_text(" ".join(sentences), 1000, 150)
     assert len(chunks) > 2
     # the start of each following chunk repeats the tail of the previous one
-    for prev, nxt in zip(chunks, chunks[1:]):
+    for prev, nxt in zip(chunks, chunks[1:], strict=False):
         first_sentence = nxt.split(".")[0] + "."
         assert first_sentence in prev
 

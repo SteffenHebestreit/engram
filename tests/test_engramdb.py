@@ -192,7 +192,7 @@ async def test_b1_rescore_shortlist_is_load_bearing():
     async def mean_recall_vs_exact(mult):
         m._B1_RESCORE_MULT = mult
         tot = 0.0
-        for qv, ex in zip(qs, exacts):
+        for qv, ex in zip(qs, exacts, strict=False):
             got = {int(h["id"][1:]) for h in await store.vector_search(content, qv.tolist(), k)}
             tot += len(got & ex) / k
         return tot / len(qs)

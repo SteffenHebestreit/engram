@@ -13,12 +13,11 @@ declared under the `engram.plugins` entry-point group.
 
 from __future__ import annotations
 
-from typing import Callable, Generic, TypeVar, overload
+from collections.abc import Callable
+from typing import overload
 
-T = TypeVar("T")
 
-
-class Registry(Generic[T]):
+class Registry[T]:
     """A named map of strategy implementations of one kind."""
 
     def __init__(self, kind: str) -> None:

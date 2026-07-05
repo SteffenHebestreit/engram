@@ -165,7 +165,7 @@ async def search(
         store, list(seed_scores), siblings, settings
     )
 
-    for sib, proximity in zip(siblings, proximities):
+    for sib, proximity in zip(siblings, proximities, strict=False):
         # total value a sibling inherits: seed score scaled by graph proximity
         score = seed_scores[sib["seed_id"]] * proximity
         existing = candidates.get(sib["id"])
@@ -219,7 +219,7 @@ async def search(
 
     # proximity to the median of the whole result set; outliers score low
     median_scores = median_proximity_scores([c["content_embedding"] for c in pool])
-    for cand, median_score, sparse_score in zip(pool, median_scores, sparse_pool_scores):
+    for cand, median_score, sparse_score in zip(pool, median_scores, sparse_pool_scores, strict=False):
         cand["median_score"] = median_score
         # sparse is a re-scoring signal over the existing pool, not a retrieval
         # channel — it doesn't *surface* candidates, so its contribution lives in
@@ -299,7 +299,7 @@ async def search(
         # final signal rather than failing the whole search (cf. HyDE / sparse)
         log.warning("reranker unavailable or disabled; falling back to fused score")
         rerank_scores = [c["fused_score"] for c in shortlist]
-    for cand, score in zip(shortlist, rerank_scores):
+    for cand, score in zip(shortlist, rerank_scores, strict=False):
         cand["rerank_score"] = score
         cand["recency_score"] = 0.0
 
@@ -318,9 +318,9 @@ async def search(
                 for c in shortlist
             ]
             rank_scores = recency_blend(rerank_scores, recency, settings.recency_weight)
-            for cand, rec in zip(shortlist, recency):
+            for cand, rec in zip(shortlist, recency, strict=False):
                 cand["recency_score"] = rec
-    for cand, rank in zip(shortlist, rank_scores):
+    for cand, rank in zip(shortlist, rank_scores, strict=False):
         cand["_rank_score"] = rank
     shortlist.sort(key=lambda c: c["_rank_score"], reverse=True)
 
@@ -467,3 +467,34 @@ async def _query_embedding(
             if norm > 0:
                 return (blended / norm).tolist()
     return await embed_text(http, q_instr + query)
+
+
+async def fetch_valid_context(
+    store: "Store",
+    chunk_id: str,
+    before: int,
+    after: int,
+    include_invalidated: bool | None = None,
+) -> list[dict] | None:
+    """Neighbouring chunks along the NEXT_CHUNK chain, honoring the same
+    default-valid contract as search: context belonging to a document
+    superseded via /invalidate is dropped unless `include_invalidated`
+    (None = the server default). Context is intra-document, so the filter is
+    all-or-nothing on the anchor's document. Returns None when the anchor
+    chunk does not exist. Core-layer logic so every interface (HTTP, MCP via
+    its proxy, library callers) inherits one implementation.
+    """
+    rows = await store.fetch_context(chunk_id, before, after)
+    if rows is None:
+        return None
+    show_invalid = (
+        get_settings().include_invalidated
+        if include_invalidated is None
+        else include_invalidated
+    )
+    invalidated_read = getattr(store, "invalidated_documents", None)
+    if rows and not show_invalid and invalidated_read is not None:
+        invalid = await invalidated_read(sorted({r["doc_id"] for r in rows}))
+        if invalid:
+            rows = [r for r in rows if r["doc_id"] not in invalid]
+    return rows

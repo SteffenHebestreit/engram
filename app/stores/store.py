@@ -16,7 +16,8 @@ and the callers degrade or report them unsupported.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Protocol, runtime_checkable
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from ..core.registry import Registry
 
@@ -86,7 +87,7 @@ class Store(Protocol):
     # written with — see store_common.tenant_scopes. Write paths stay single.
     async def vector_search(
         self,
-        channel: "VectorChannel",
+        channel: VectorChannel,
         embedding: list[float],
         k: int,
         tenant_id: str | list[str] | None = None,
@@ -266,7 +267,7 @@ def _ensure_builtin_stores() -> None:
     _builtins_loaded = True
 
 
-def create_store(settings: "Settings") -> Store:
+def create_store(settings: Settings) -> Store:
     """Build the store selected by `settings.store_backend`."""
     _ensure_builtin_stores()
     backend = settings.store_backend

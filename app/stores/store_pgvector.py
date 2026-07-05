@@ -294,7 +294,7 @@ class PgvectorStore:
                     ch.get("tenant_id"),
                     ch.get("context"),
                 ]
-                for col, channel in zip(emb_cols, channels):
+                for _col, channel in zip(emb_cols, channels, strict=False):
                     vec = embeddings[channel.embedding_prop]
                     values.append(np.asarray(vec, dtype=np.float32))
                 chunk_rows.append(values)
@@ -448,7 +448,7 @@ class PgvectorStore:
         out = []
         for r in rows:
             embeddings = {}
-            for prop, col in zip(embedding_props, cols):
+            for prop, col in zip(embedding_props, cols, strict=False):
                 vec = r.get(col)
                 embeddings[prop] = vec.tolist() if hasattr(vec, "tolist") else vec
             out.append(reuse_chunk_record(
@@ -557,7 +557,7 @@ class PgvectorStore:
     # ── retrieval ────────────────────────────────────────────────────────────
     async def vector_search(
         self,
-        channel: "VectorChannel",
+        channel: VectorChannel,
         embedding: list[float],
         k: int,
         tenant_id: str | list[str] | None = None,
@@ -797,12 +797,12 @@ class PgvectorStore:
 
     # ── internals ────────────────────────────────────────────────────────────
     @staticmethod
-    def _settings() -> "Settings":
+    def _settings() -> Settings:
         from ..config import get_settings
 
         return get_settings()
 
 
 @STORES.register("pgvector")
-def _make_pgvector_store(settings: "Settings") -> PgvectorStore:
+def _make_pgvector_store(settings: Settings) -> PgvectorStore:
     return PgvectorStore(settings.postgres_dsn)

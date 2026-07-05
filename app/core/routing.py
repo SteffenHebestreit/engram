@@ -16,7 +16,8 @@ own `preset`/tuning always wins, so routing never overrides an explicit choice.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from .registry import Registry
 
@@ -44,7 +45,7 @@ _COMPLEX_CUES = (
 
 
 @ROUTERS.register("heuristic")
-def _heuristic_router(query: str, settings: "Settings") -> tuple[str, str]:
+def _heuristic_router(query: str, settings: Settings) -> tuple[str, str]:
     """No-LLM query-type classifier.
 
     - *global* (thematic/sensemaking) and *complex* (multi-hop/comparative, or

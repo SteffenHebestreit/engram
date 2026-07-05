@@ -113,7 +113,7 @@ async def ingest_document(
     fresh_idx = [i for i, c in enumerate(chunks) if c not in reuse]
     fresh_set = set(fresh_idx)
     fresh_meta = await asyncio.gather(*(extract(chunks[i]) for i in fresh_idx))
-    fresh_meta_by_idx = dict(zip(fresh_idx, fresh_meta))
+    fresh_meta_by_idx = dict(zip(fresh_idx, fresh_meta, strict=False))
 
     metadata = [
         fresh_meta_by_idx[i]
@@ -155,7 +155,7 @@ async def ingest_document(
     async def channel_vectors(ch) -> list:
         inputs = get_channel_source(ch.source)(chunks, metadata)
         fresh = await embed_texts(http, [passage_prefix + inputs[i] for i in fresh_idx])
-        fresh_by_idx = dict(zip(fresh_idx, fresh))
+        fresh_by_idx = dict(zip(fresh_idx, fresh, strict=False))
         return [
             fresh_by_idx[i]
             if i in fresh_set
@@ -180,7 +180,7 @@ async def ingest_document(
         # chunks depend on the endpoint. Guard against wiping reused chunks' sparse
         # when the endpoint is down (fresh_sparse None) — build the splice either
         # way, fresh chunks getting None only when the call actually failed.
-        fresh_sparse_by_idx = dict(zip(fresh_idx, fresh_sparse)) if fresh_sparse else {}
+        fresh_sparse_by_idx = dict(zip(fresh_idx, fresh_sparse, strict=False)) if fresh_sparse else {}
         sparse_by_seq = [
             fresh_sparse_by_idx.get(i)
             if i in fresh_set

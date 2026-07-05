@@ -63,14 +63,14 @@ class Chunker(Protocol):
     signature.
     """
 
-    def __call__(self, text: str, settings: "Settings") -> list[str]: ...
+    def __call__(self, text: str, settings: Settings) -> list[str]: ...
 
 
 CHUNKERS: Registry[Chunker] = Registry("chunker")
 
 
 @CHUNKERS.register("fixed")
-def _fixed_chunker(text: str, settings: "Settings") -> list[str]:
+def _fixed_chunker(text: str, settings: Settings) -> list[str]:
     """Default: paragraph/sentence-aligned fixed-size windows with overlap."""
     return chunk_text(text, settings.chunk_target_chars, settings.chunk_overlap_chars)
 
