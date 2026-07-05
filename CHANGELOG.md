@@ -5,6 +5,16 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+### Changed
+- **MCP `search` returns the full response envelope** — `{results,
+  top_rerank_score, score_gap}` instead of a bare `results` list — so an agent
+  gets the same retrieval-confidence signal the HTTP API exposes and can threshold
+  it to decide whether to trust the top hits or re-query. The tool is a thin proxy
+  over `POST /search` and now mirrors its shape 1:1 (it previously stripped the
+  response-level confidence fields). The confidence keys are always present (null
+  when the server omits them). A consumer that read the result as a bare list must
+  now read `.results`.
+
 ## [0.6.0] - 2026-07-05
 
 The agent-memory pivot: engram is now an agent-memory engine (RAG is its read

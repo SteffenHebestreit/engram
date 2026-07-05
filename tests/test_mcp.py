@@ -41,9 +41,22 @@ def _patch_client(monkeypatch, payload, record):
 
 async def test_proxy_search_posts_to_search(monkeypatch):
     record = []
-    _patch_client(monkeypatch, {"results": [{"chunk_id": "x", "rerank_score": 0.9}]}, record)
+    _patch_client(
+        monkeypatch,
+        {
+            "results": [{"chunk_id": "x", "rerank_score": 0.9}],
+            "top_rerank_score": 0.9,
+            "score_gap": 0.42,
+        },
+        record,
+    )
     out = await mcp_server.proxy_search("hello", top_k=5, preset="cheap")
-    assert out == [{"chunk_id": "x", "rerank_score": 0.9}]
+    # the envelope (results + confidence signal) passes through, mirroring HTTP
+    assert out == {
+        "results": [{"chunk_id": "x", "rerank_score": 0.9}],
+        "top_rerank_score": 0.9,
+        "score_gap": 0.42,
+    }
     method, url, body = record[0]
     assert method == "POST"
     assert url.endswith("/search")
@@ -53,8 +66,11 @@ async def test_proxy_search_posts_to_search(monkeypatch):
 async def test_proxy_search_omits_optional_fields(monkeypatch):
     record = []
     _patch_client(monkeypatch, {"results": []}, record)
-    await mcp_server.proxy_search("q")
+    out = await mcp_server.proxy_search("q")
     assert record[0][2] == {"query": "q", "top_k": 8}  # no tuning key when no preset
+    # a bare envelope still yields the confidence keys (null), so agents can rely
+    # on their presence regardless of the server's response completeness
+    assert out == {"results": [], "top_rerank_score": None, "score_gap": None}
 
 
 async def test_proxy_chunk_context_gets_context(monkeypatch):

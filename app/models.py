@@ -77,8 +77,9 @@ class SearchResponse(BaseModel):
     results: list[SearchResult]
     # raw retrieval-confidence signal for an agent to threshold (CRAG-style): the
     # best hit's reranker score, and the min-max normalized margin between the top
-    # two hits in [0,1] (~1 = clear winner, ~0 = ambiguous). Both null when empty
-    # (top) / with <2 results (gap). Raw numbers, deliberately NOT a graded label.
+    # two hits in [0,1] (~1 = clear winner, ~0 = ambiguous). top is null when empty;
+    # gap is null with <3 results (min-max needs a third point — the margin is
+    # trivially 1.0 for any two). Raw numbers, deliberately NOT a graded label.
     top_rerank_score: float | None = None
     score_gap: float | None = None
 

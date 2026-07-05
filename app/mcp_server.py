@@ -29,7 +29,7 @@ async def proxy_search(
     top_k: int = 8,
     preset: str | None = None,
     tenant_id: str | list[str] | None = None,
-) -> list[dict]:
+) -> dict:
     body: dict = {"query": query}
     if top_k:
         body["top_k"] = top_k
@@ -40,7 +40,16 @@ async def proxy_search(
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         resp = await client.post(f"{ENGRAM_API_BASE}/search", json=body)
         resp.raise_for_status()
-        return resp.json()["results"]
+        # return the whole envelope, not just results[]: the response-level
+        # retrieval-confidence signal (top_rerank_score / score_gap) is what lets
+        # an agent decide whether to trust the top hits or re-query. Mirrors the
+        # HTTP /search shape 1:1.
+        payload = resp.json()
+        return {
+            "results": payload.get("results", []),
+            "top_rerank_score": payload.get("top_rerank_score"),
+            "score_gap": payload.get("score_gap"),
+        }
 
 
 async def proxy_chunk_context(
@@ -105,17 +114,26 @@ def build_server():
         top_k: int = 8,
         preset: str | None = None,
         tenant_id: str | list[str] | None = None,
-    ) -> list[dict]:
+    ) -> dict:
         """Search the document knowledge base for passages relevant to a query.
 
-        Returns ranked chunks, each with its text, source document id, and score
-        provenance (retrieval / median / graph-proximity / rerank scores that
-        explain why it was retrieved). Use this to gather grounding context to
-        answer a question from the documents. `preset` optionally trades cost vs
-        quality: "cheap" | "balanced" | "max_quality". `tenant_id` scopes the
-        search: one tenant's documents, or a LIST of scopes readable together —
-        e.g. an agent's private scope plus its swarm's shared scope,
-        ["swarm1:alice", "swarm1:shared"] (omit for an unscoped knowledge base).
+        Returns an envelope: `results` is the ranked chunks, each with its text,
+        source document id, and score provenance (retrieval / median /
+        graph-proximity / rerank scores that explain why it was retrieved). Use
+        these to gather grounding context to answer a question from the documents.
+
+        The envelope also carries a retrieval-confidence signal you can threshold
+        to decide whether to trust the top hits or re-query: `top_rerank_score`
+        (the best hit's absolute relevance — scale is reranker-specific, compare
+        within one deployment) and `score_gap` (the normalized margin between the
+        top two hits in [0, 1]; ~1 = a clear winner, ~0 = the top hits are
+        indistinguishable; null with fewer than three results).
+
+        `preset` optionally trades cost vs quality: "cheap" | "balanced" |
+        "max_quality". `tenant_id` scopes the search: one tenant's documents, or a
+        LIST of scopes readable together — e.g. an agent's private scope plus its
+        swarm's shared scope, ["swarm1:alice", "swarm1:shared"] (omit for an
+        unscoped knowledge base).
         """
         return await proxy_search(query, top_k, preset, tenant_id)
 
