@@ -65,11 +65,31 @@ Qwen3-Reranker-**4B** scores **69.76 nDCG@10 on BEIR vs bge's 57.03 (+12.7)** �
 the 0.6B already gave engram +3.15/+3.84; the 4B could push further. Keep BGE-M3
 so only the reranker changes; compare against the 0.6B-reranker rows above.
 
+> **⛔ DO NOT run this via `bench.compare` on the 16 GB RTX 4080.** MEASURED
+> 2026-07-05: `compare.py` holds the embedder **and** the reranker resident at
+> once, so BGE-M3 (~2 GB) + Qwen3-Reranker-4B (~8 GB fp16) + the Windows desktop
+> (~5 GB) pin the card at 97% and **thrash** — a single `dense+rerank` arm took
+> **12020 s (3.3 h)**; the full 3-arm × 2-dataset grid would be **30 h+**. This is
+> the exact "blocked by 16 GB" case at the top of this file. ~3 h of GPU time was
+> burned confirming it — don't repeat it.
+>
+> **Correct way on a 16 GB card:** use **`bench.rerank_eval`** (added 2026-07-05).
+> It encodes + dense-retrieves first, **FREES the embedder**, *then* loads the
+> reranker with a small predict batch — so the 4B has ~6 GB headroom and does not
+> thrash. It runs only the `dense+rerank` arm (the clean reranker isolation) and,
+> given two rerankers, prints a paired nDCG@10 delta (exact sign test).
+>
+> **ALWAYS validate throughput first** with `RE_MAX_QUERIES=16` (one dataset). If
+> 16 queries don't rerank in well under a minute, it is still thrashing — stop and
+> free desktop GPU or defer to a bigger box. Only then run the full set.
+
 ```bash
-docker compose -f bench/docker-compose.yml -f bench/docker-compose.gpu.yml run --rm \
-  -e BENCH_RERANK_MODEL=Qwen/Qwen3-Reranker-4B -e BENCH_DATASETS=scifact,nfcorpus \
-  runner python -m bench.compare
-# Qwen3-Reranker-4B is a CrossEncoder via sentence-transformers (no harness change).
+# 1) throughput guard (must be fast before committing to a full run):
+RR=Qwen/Qwen3-Reranker-4B RR_FP16=1 RR_BATCH=8 RE_DATASETS=scifact RE_MAX_QUERIES=16 \
+  .venv/Scripts/python.exe -m bench.rerank_eval
+# 2) full paired run (4B vs the already-measured 0.6B) once the guard is fast:
+RR=Qwen/Qwen3-Reranker-0.6B,Qwen/Qwen3-Reranker-4B RR_FP16=1 RR_BATCH=8 \
+  RE_DATASETS=scifact,nfcorpus .venv/Scripts/python.exe -m bench.rerank_eval
 ```
 
 ### 3. All-SOTA combo

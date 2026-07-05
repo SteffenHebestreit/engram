@@ -182,7 +182,15 @@ async def main():
     # engram applies its own asymmetric QUERY/PASSAGE instructions (E1). Disable
     # the auto-prompt so engram's E1 prepending is the single instruction source.
     embedder.default_prompt_name = None
-    reranker = CrossEncoder(rerank_model, max_length=512)
+    # BENCH_RERANK_FP16=1 loads the cross-encoder in half precision so a big
+    # reranker (e.g. Qwen3-Reranker-4B, ~8 GB fp16) fits the 16 GB GPU alongside
+    # the embedder. Default off -> unchanged for the small rerankers.
+    _rr_kwargs = {}
+    if os.environ.get("BENCH_RERANK_FP16") == "1":
+        import torch as _torch
+
+        _rr_kwargs["model_kwargs"] = {"torch_dtype": _torch.float16}
+    reranker = CrossEncoder(rerank_model, max_length=512, **_rr_kwargs)
 
     # print the full effective config so a result log is reproducible from itself
     # (quant + embedding_dim + proximity mode are runtime overrides, not committed)
