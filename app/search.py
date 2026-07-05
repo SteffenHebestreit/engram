@@ -80,11 +80,29 @@ async def search(
     settings = base.tuned(apply_preset(tuning, default_preset))
     final_top_k = top_k or settings.final_top_k
 
+    # bi-temporal stage 1 (default-valid reads): whether this search prunes chunks
+    # of superseded documents. Computed once here and reused at the pool filter and
+    # the memory-boost gate. getattr: a custom Store predating invalidation keeps
+    # working (the method is absent -> never filters).
+    invalidated_read = getattr(store, "invalidated_documents", None)
+    default_valid_filter = (
+        not settings.include_invalidated and invalidated_read is not None
+    )
+
+    # the invalidation filter runs POST-pool, so a channel whose top_k_per_index
+    # are all superseded would yield no valid candidates. Over-fetch each channel
+    # by invalidation_overfetch so the valid replacement survives the prune. Off
+    # (1) by default -> byte-identical fetch depth; engages only for a corpus that
+    # both uses supersession and tunes the guard up.
+    per_index = settings.top_k_per_index
+    if default_valid_filter and settings.invalidation_overfetch > 1:
+        per_index *= settings.invalidation_overfetch
+
     # the lexical channel only needs the raw query text, so it runs while the
     # query embedding is computed — which can take a while when HyDE adds an
     # LLM round trip
     fulltext_task = asyncio.create_task(
-        store.fulltext_search(query, settings.top_k_per_index, tenant_id)
+        store.fulltext_search(query, per_index, tenant_id)
     )
     try:
         query_emb = await _query_embedding(http, query, settings)
@@ -104,7 +122,7 @@ async def search(
     channels = resolve_vector_channels(settings) if query_emb is not None else []
     *channel_hits, fulltext_hits = await asyncio.gather(
         *(
-            store.vector_search(ch, query_emb, settings.top_k_per_index, tenant_id)
+            store.vector_search(ch, query_emb, per_index, tenant_id)
             for ch in channels
         ),
         fulltext_task,
@@ -182,11 +200,10 @@ async def search(
     # invalidated/superseded documents from the pool — one batched read over the
     # pool's doc ids, covering direct hits and graph siblings alike. Nothing is
     # deleted (audit trail intact); include_invalidated=True (tunable) restores
-    # them for audit-style reads. No-op for corpora that never invalidate.
-    # getattr: a custom Store predating this method keeps working (never filters).
+    # them for audit-style reads. No-op for corpora that never invalidate. The
+    # channels were over-fetched above so this prune leaves a full valid pool.
     invalidated: set[str] = set()
-    invalidated_read = getattr(store, "invalidated_documents", None)
-    if not settings.include_invalidated and invalidated_read is not None:
+    if default_valid_filter:
         invalidated = await invalidated_read(sorted({c["doc_id"] for c in pool}))
         if invalidated:
             pool = [c for c in pool if c["doc_id"] not in invalidated]
@@ -246,7 +263,7 @@ async def search(
         # memory hits bypass the pool, so apply the same default-valid gate here
         # (a superseded doc must not resurface via remembered usage)
         mem_docs = {h["doc_id"] for h in mem_hits} - invalidated
-        if mem_docs and not settings.include_invalidated and invalidated_read:
+        if mem_docs and default_valid_filter:
             mem_docs -= await invalidated_read(sorted(mem_docs))
         mem_hits = [h for h in mem_hits if h["doc_id"] in mem_docs]
         for hit in mem_hits:

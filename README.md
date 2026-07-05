@@ -458,7 +458,10 @@ memory write-path handles both:
   `POST /documents/{id}/invalidate` (or the MCP `invalidate_document` tool)
   marks the document superseded **without deleting it**: default searches stop
   surfacing it, `tuning {"include_invalidated": true}` reads it back for audit,
-  and re-ingesting the same id reinstates it.
+  and re-ingesting the same id reinstates it. The prune runs after the candidate
+  pool is built, so if you supersede *densely* (many near-identical versions of
+  one fact), raise `INVALIDATION_OVERFETCH` so the still-valid replacement isn't
+  starved out of the pool by its own superseded neighbors.
 
 Handy scripts once `.env` is filled in (all run inside the api container):
 

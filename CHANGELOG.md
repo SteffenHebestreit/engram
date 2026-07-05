@@ -5,6 +5,21 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- **`INVALIDATION_OVERFETCH` — recall guard for supersession-heavy corpora.** The
+  default-valid filter drops chunks of superseded documents *after* the candidate
+  pool is built, so a dense cluster of near-identical superseded versions filling
+  a channel's `TOP_K_PER_INDEX` could starve the still-valid replacement out of
+  the pool entirely (it never got fetched). Set `INVALIDATION_OVERFETCH > 1` to
+  over-fetch each channel by that multiple before the prune (the same pattern as
+  `TENANT_OVERFETCH`), so enough valid candidates survive. Default `1` = off —
+  byte-identical fetch depth, so retrieval/benchmarks are unchanged for the
+  common case and supersession stays opt-in; engages only when the store supports
+  invalidation and the read isn't an `include_invalidated` audit. Per-request
+  tunable. *(Residual: superseded docs can still be picked as graph-expansion
+  seeds before the prune — a minor recall-efficiency effect that never surfaces
+  invalidated content, since the pool filter still removes them.)*
+
 ### Changed
 - **MCP `search` returns the full response envelope** — `{results,
   top_rerank_score, score_gap}` instead of a bare `results` list — so an agent

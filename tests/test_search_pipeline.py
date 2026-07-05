@@ -273,6 +273,98 @@ async def test_top_k_limits_results(patched):
     assert [r.chunk_id for r in results] == ["B", "A"]
 
 
+async def test_invalidation_overfetch_deepens_channel_fetch(monkeypatch):
+    # invalidation_overfetch multiplies the per-channel fetch depth, but ONLY when
+    # default-valid filtering will actually prune the pool (not for audit reads).
+    seen: dict[str, int] = {}
+
+    async def fake_embed_text(client, text):
+        return [1.0, 0.0, 0.0]
+
+    async def fake_vector_search(driver, index_name, embedding, k, tenant_id=None):
+        seen["vector"] = k
+        return []
+
+    async def fake_fulltext_search(driver, query, k, tenant_id=None):
+        seen["fulltext"] = k
+        return []
+
+    async def fake_invalidated(driver, doc_ids):
+        return set()
+
+    monkeypatch.setattr(search_mod, "embed_text", fake_embed_text)
+    monkeypatch.setattr(graph, "vector_search", fake_vector_search)
+    monkeypatch.setattr(graph, "fulltext_search", fake_fulltext_search)
+    monkeypatch.setattr(graph, "invalidated_documents", fake_invalidated)
+
+    async def run(**over):
+        settings = Settings(hyde_enabled=False, top_k_per_index=10, **over)
+        monkeypatch.setattr(search_mod, "get_settings", lambda: settings)
+        seen.clear()
+        await search_mod.search(Neo4jStore(None), None, "q")
+        return dict(seen)
+
+    # default (overfetch=1): exactly top_k_per_index, byte-identical fetch depth
+    assert (await run())["vector"] == 10
+    # overfetch=3 with default-valid filtering: both channels deepened
+    deep = await run(invalidation_overfetch=3)
+    assert deep["vector"] == 30 and deep["fulltext"] == 30
+    # audit reads (include_invalidated) never prune, so they never over-fetch
+    assert (await run(invalidation_overfetch=3, include_invalidated=True))["vector"] == 10
+
+
+async def test_invalidation_overfetch_rescues_starved_valid_replacement(monkeypatch):
+    # Two chunks of a SUPERSEDED doc outrank the valid replacement and fill a
+    # shallow top_k window; the post-pool invalidation prune then empties the pool
+    # unless the fetch was deepened enough to also reach the valid chunk.
+    def row(cid, doc, score):
+        return {
+            "id": cid, "doc_id": doc, "text": cid, "summary": "",
+            "keywords": ["kw"], "content_embedding": [1.0, 0.0, 0.0], "score": score,
+        }
+
+    ranked = [row("S1", "old", 0.99), row("S2", "old", 0.98), row("V", "new", 0.90)]
+
+    async def fake_embed_text(client, text):
+        return [1.0, 0.0, 0.0]
+
+    async def fake_vector_search(driver, index_name, embedding, k, tenant_id=None):
+        return ranked[:k] if index_name == "chunk_content_idx" else []
+
+    async def fake_fulltext_search(driver, query, k, tenant_id=None):
+        return []
+
+    async def fake_siblings(driver, chunk_ids, kw_limit, max_hops):
+        return []
+
+    async def fake_ppr(driver, seed_ids, candidate_ids, damping):
+        return None
+
+    async def fake_invalidated(driver, doc_ids):
+        return {"old"} & set(doc_ids)
+
+    monkeypatch.setattr(search_mod, "embed_text", fake_embed_text)
+    monkeypatch.setattr(graph, "vector_search", fake_vector_search)
+    monkeypatch.setattr(graph, "fulltext_search", fake_fulltext_search)
+    monkeypatch.setattr(graph, "fetch_siblings", fake_siblings)
+    monkeypatch.setattr(graph, "ppr_proximity", fake_ppr)
+    monkeypatch.setattr(graph, "invalidated_documents", fake_invalidated)
+
+    async def run(overfetch):
+        settings = Settings(
+            hyde_enabled=False, autocut_enabled=False, reranker_enabled=False,
+            top_k_per_index=2, seed_count=2, invalidation_overfetch=overfetch,
+        )
+        monkeypatch.setattr(search_mod, "get_settings", lambda: settings)
+        return {r.chunk_id for r in await search_mod.search(Neo4jStore(None), None, "q")}
+
+    # shallow fetch: the two superseded chunks fill top_k=2, the prune empties the
+    # pool, and the valid replacement is starved out entirely
+    assert await run(1) == set()
+    # deepened fetch: V is pulled in, survives the prune, and surfaces
+    assert await run(3) == {"V"}
+
+
 async def test_tuning_overrides_search_shaping(patched):
     # final_top_k via per-request tuning trims to the top 2 by rerank score
     results = await search_mod.search(

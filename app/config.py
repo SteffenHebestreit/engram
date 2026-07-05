@@ -237,6 +237,17 @@ class Settings(BaseSettings):
     # True (tunable per request) to include invalidated documents for audit reads.
     include_invalidated: bool = False
 
+    # over-fetch guard for default-valid reads: the invalidation filter runs
+    # POST-pool, so a dense cluster of superseded near-neighbors filling a
+    # channel's top_k_per_index can starve the still-valid replacement out of the
+    # candidate pool. When >1 (and default-valid filtering is active), each channel
+    # fetches this multiple of top_k_per_index before the filter, so enough valid
+    # candidates survive it. 1 = off (byte-identical fetch depth — the default, so
+    # supersession never silently changes retrieval/benchmark behavior); raise it
+    # for supersession-heavy corpora. Only engages when include_invalidated is
+    # False and the store actually supports invalidation.
+    invalidation_overfetch: int = 1
+
     # multi-tenant retrieval: when a /search (or ingest) supplies a tenant_id,
     # every chunk-surfacing read is filtered to it (0% cross-tenant leakage). The
     # vector indexes return their top-k BEFORE the tenant filter, so a filtered
@@ -388,6 +399,7 @@ SEARCH_TUNABLE_FIELDS: frozenset[str] = frozenset(
         "sparse_weight",
         "dedup_enabled",
         "include_invalidated",
+        "invalidation_overfetch",
         "rerank_top_k",
         "final_top_k",
         "recency_enabled",
