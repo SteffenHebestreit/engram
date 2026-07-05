@@ -67,7 +67,11 @@ entities or code symbols instead.
 high-volume, low-difficulty LLM call, so when you run `METADATA_EXTRACTOR=default`
 it pays to point it at a *small* model independent of the strong one used for
 HyDE/contextual/community: set `EXTRACTION_LLM_API_BASE` / `EXTRACTION_LLM_MODEL`
-/ `EXTRACTION_LLM_API_KEY` (each falls back to its `LLM_*` counterpart when blank).
+/ `EXTRACTION_LLM_API_KEY`. Base and model fall back to their `LLM_*` counterparts
+when blank; the **key does not** when you point at a separate host — with
+`EXTRACTION_LLM_API_BASE` set, only `EXTRACTION_LLM_API_KEY` is sent (blank ⇒ no
+`Authorization` header), so your primary provider's token never leaks to the
+extraction host. With no separate base, the key falls back to `LLM_API_KEY`.
 Make it reliable + cheap across serving stacks:
 
 - `EXTRACTION_RESPONSE_FORMAT=json_schema` sends the `{keywords,summary}` schema —

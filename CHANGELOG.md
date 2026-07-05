@@ -5,6 +5,13 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-07-05
+
+The agent-memory pivot: engram is now an agent-memory engine (RAG is its read
+path), and the write-path capabilities below are the differentiation. Pre-1.0
+deliberately — the public quality edge vs tuned competitors is not yet proven
+(reranker ceiling); 1.0 waits on that measurement.
+
 ### Added
 - **Document supersession / invalidation — bi-temporal stage 1 (deterministic).**
   `POST /documents/{id}/invalidate` (and the MCP `invalidate_document` tool) marks
@@ -49,7 +56,9 @@ All notable changes to **engram**. Format loosely follows
   high-volume, low-difficulty LLM call, so it can now target its own small/fast
   model independent of the strong model used for HyDE/contextual/community. New
   settings (`app/config.py`): `EXTRACTION_LLM_API_BASE` / `EXTRACTION_LLM_MODEL` /
-  `EXTRACTION_LLM_API_KEY` (each falls back to its `LLM_*` counterpart when blank),
+  `EXTRACTION_LLM_API_KEY` (base and model fall back to their `LLM_*` counterparts
+  when blank; the key falls back **only** when no separate `EXTRACTION_LLM_API_BASE`
+  is set, so a distinct extraction host never receives the primary provider's token),
   `EXTRACTION_MAX_TOKENS` (caps the tiny output to bound tail latency at the ingest
   fan-out — the metadata call was previously uncapped, unlike HyDE/contextual), and
   `EXTRACTION_MIN_CHARS` (chunks below the threshold skip the LLM and fall back to
@@ -110,6 +119,27 @@ All notable changes to **engram**. Format loosely follows
     re-ingest from a clean store (a plain re-ingest reuses byte-identical chunks'
     stored vectors via `REUSE_UNCHANGED_CHUNKS`). To restore the old behavior,
     set `METADATA_EXTRACTOR=default`.
+
+### Fixed
+Correctness hardening from an adversarial self-review of this release's own commits:
+- **Superseded content could resurrect on re-ingest.** A content-addressed
+  re-ingest of an *invalidated* document took the fast path and returned without
+  reinstating it, leaving superseded chunks out of the pool with no way back short
+  of a store edit. The fast path now checks `invalidated_documents` first.
+- **Extraction endpoint could leak the primary provider's API key.** With a
+  separate `EXTRACTION_LLM_API_BASE`, the key no longer inherits `LLM_API_KEY`
+  (blank ⇒ no `Authorization` header) — the paid provider's token is never sent to
+  a different extraction host.
+- **A flaky extraction endpoint aborted the whole ingest.** `extract_metadata` now
+  degrades to the statistical `yake` path on an endpoint error or `content: null`
+  instead of raising, so one bad chat call can't fail a document.
+- **Reused chunks lost their sparse weights when the sparse endpoint was down.**
+  The reuse splice is now built unconditionally, preserving stored sparse maps.
+- **`score_gap` was a misleading 1.0 for any 2-result response** (min-max is
+  trivially 1.0 with two points); it now returns `null` below three results.
+- **The near-dup contradiction guard dropped multi-dot/signed numbers**
+  (`2.4.1`, `-15`), which could let real contradictions collapse; the numeric
+  fingerprint now compares them literally.
 
 ## [0.5.0] - 2026-06-27
 

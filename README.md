@@ -367,6 +367,15 @@ Every result is fully transparent. You can see *why* it was chosen:
 the learned-sparse contribution is a re-scoring signal, reported separately as
 `sparse_score`.)
 
+The response envelope also carries a **raw retrieval-confidence signal** an agent
+can threshold for its own re-query loop (CRAG-style): `top_rerank_score` (the best
+hit's absolute relevance — scale depends on the reranker, so compare within one
+deployment) and `score_gap` (the normalized margin between the top two hits in
+`[0, 1]` — ~1.0 = a clear winner, ~0 = the top hits are indistinguishable;
+`null` with fewer than three results, since the margin isn't yet meaningful).
+Deliberately raw, not a `high/low` label — an authoritative wrong label is worse
+than a number the agent decides on.
+
 ### Use it as an agent tool (MCP)
 
 engram is a **retrieval tool**: an agent calls it for the most relevant document
