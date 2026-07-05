@@ -268,12 +268,31 @@ async def chunk_context(
     chunk_id: str,
     before: int = Query(1, ge=0, le=10),
     after: int = Query(1, ge=0, le=10),
+    include_invalidated: bool | None = Query(None),
 ):
     """Neighbouring chunks along the document's NEXT_CHUNK chain, for callers
-    that need more surrounding context for a search result."""
-    rows = await app.state.store.fetch_context(chunk_id, before, after)
+    that need more surrounding context for a search result.
+
+    Default-valid, like search: if the chunk's document has been superseded via
+    `/invalidate`, its context is not surfaced (empty `chunks`) unless the caller
+    passes `include_invalidated=true` (or the server default enables it). Context
+    is intra-document, so this is all-or-nothing on the anchor's document."""
+    store = app.state.store
+    rows = await store.fetch_context(chunk_id, before, after)
     if rows is None:
         raise HTTPException(status_code=404, detail="chunk not found")
+    # honor the same default-valid contract as search: drop context belonging to a
+    # superseded document. The env default applies unless overridden per request.
+    show_invalid = (
+        get_settings().include_invalidated
+        if include_invalidated is None
+        else include_invalidated
+    )
+    invalidated_read = getattr(store, "invalidated_documents", None)
+    if rows and not show_invalid and invalidated_read is not None:
+        invalid = await invalidated_read(sorted({r["doc_id"] for r in rows}))
+        if invalid:
+            rows = [r for r in rows if r["doc_id"] not in invalid]
     return ChunkContextResponse(
         chunk_id=chunk_id,
         chunks=[

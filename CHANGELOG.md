@@ -21,6 +21,13 @@ All notable changes to **engram**. Format loosely follows
   invalidated content, since the pool filter still removes them.)*
 
 ### Changed
+- **`GET /chunks/{id}/context` now honors the default-valid contract.** The
+  context endpoint (and the MCP `get_chunk_context` tool that proxies it)
+  previously surfaced neighbours even for a document superseded via `/invalidate`
+  — a side door around "default searches stop surfacing it." It now drops
+  superseded context (empty `chunks`, since context is intra-document) unless the
+  caller passes `include_invalidated=true` or the server default enables it. The
+  invalidation lookup is skipped entirely on audit reads (no wasted round trip).
 - **MCP `search` returns the full response envelope** — `{results,
   top_rerank_score, score_gap}` instead of a bare `results` list — so an agent
   gets the same retrieval-confidence signal the HTTP API exposes and can threshold
