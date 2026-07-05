@@ -3,6 +3,30 @@
 All notable changes to **engram**. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are tagged in git.
 
+## [0.7.1] - 2026-07-06
+
+CI-green patch of 0.7.0 — no runtime behavior changes; pin this tag rather
+than v0.7.0 (whose CI run was red on test-infra only).
+
+### Fixed
+- **CI had been red since 2026-07-05 on two counts, both test-infra:**
+  (1) the lint step installs ruff unpinned (`>=0.6`), so ruff's rule
+  evolution accumulated 64 findings — all fixed properly (modern annotation
+  syntax, explicit `zip(..., strict=False)`, `raise ... from exc` on HTTP
+  error-shaping, `Registry` → PEP 695 generics) and ruff is now pinned
+  `>=0.15,<0.16`; (2) `tests/test_mine_triples.py` / `tests/test_multi_query.py`
+  import `bench/`, which the docker test image doesn't ship — they now
+  `pytest.importorskip` the bench module (the suite's optional-dep pattern),
+  running in a repo checkout and skipping in the image. Verified via the
+  exact CI path (fresh image + live Neo4j/Postgres): 246 passed, and the
+  GitHub Actions run on this fix is green.
+
+### Changed
+- The default-valid invalidation gate on `GET /chunks/{id}/context` moved
+  from the HTTP handler into core (`app/core/search.py::fetch_valid_context`)
+  so every interface inherits one implementation — response behavior
+  unchanged.
+
 ## [0.7.0] - 2026-07-06
 
 The 3-layer architecture release: the codebase now *is* the layering (core /

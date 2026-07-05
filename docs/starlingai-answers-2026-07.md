@@ -2,7 +2,8 @@
 
 StarlingAI's `docs/engram-reevaluation-2026-07.md` (§8) asked the engram
 maintainers eight questions. Answered here, against **v0.7.0** (tagged the day
-of this document). TL;DR: **pin the `v0.7.0` tag** — it contains everything
+of this document; **pin `v0.7.1`** — identical runtime behavior plus the
+CI-green test-infra fixes). TL;DR: **pin the `v0.7.1` tag** — it contains everything
 your phased plan needs (confidence signals, scope-sets, invalidation +
 default-valid context gating, `INVALIDATION_OVERFETCH`, the MCP full
 envelope), reports its true version, and releases are cut properly from now
