@@ -5,4 +5,4 @@ Single source of truth for the package version: bumped with each release tag
 release tags.
 """
 
-__version__ = "0.7.0-dev"
+__version__ = "0.7.0"

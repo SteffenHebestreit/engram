@@ -3,7 +3,15 @@
 All notable changes to **engram**. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are tagged in git.
 
-## [Unreleased]
+## [0.7.0] - 2026-07-06
+
+The 3-layer architecture release: the codebase now *is* the layering (core /
+stores / interfaces), setup is one word (`ENGRAM_MODE`, default =
+base-layer-only on the embedded store), and only measured-beneficial
+mechanisms keep flags. Includes direct answers to StarlingAI's integration
+review: [docs/starlingai-answers-2026-07.md](docs/starlingai-answers-2026-07.md)
+(pin recommendation, `/search` field-stability commitment, scope/invalidation
+semantics, and the release-hygiene fixes it asked for).
 
 ### Removed
 - **GDS personalized-PageRank proximity (`graph_proximity_mode="ppr"`,
