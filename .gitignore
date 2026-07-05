@@ -11,3 +11,6 @@ venv/
 # tooling / OS
 .claude/
 .DS_Store
+
+# fine-tuned model artifacts (bench/finetune_reranker.py output — multi-GB, regenerable)
+models/

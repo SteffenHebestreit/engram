@@ -129,7 +129,6 @@ def paired_delta(runs_a, runs_b, qrels, qids, seed=0):
     """Paired engram-vs-baseline comparison on per-query nDCG@10: mean delta with
     a bootstrap CI, plus win/tie/loss counts and a two-sided sign-test p-value.
     A 'tie' is only honest when the delta CI straddles 0 / the sign test is n.s."""
-    import math as _m
 
     def ranked(runs, q):
         return sorted(runs[q], key=runs[q].get, reverse=True)
@@ -141,13 +140,17 @@ def paired_delta(runs_a, runs_b, qrels, qids, seed=0):
     wins = sum(1 for d in deltas if d > 1e-9)
     losses = sum(1 for d in deltas if d < -1e-9)
     ties = len(deltas) - wins - losses
-    # exact two-sided sign test over decisive (non-tie) queries, normal-approx
+    # EXACT two-sided binomial sign test over decisive (non-tie) queries. (Was a
+    # normal approximation, which is anti-conservative near the .05 boundary — it
+    # reported p=0.0495 where the exact test gives 0.063, flipping a borderline
+    # call. The exact test is the honest one at small decisive-n.)
     nd = wins + losses
     if nd == 0:
         p = 1.0
     else:
-        z = abs(wins - losses) / _m.sqrt(nd)
-        p = _m.erfc(z / _m.sqrt(2))  # two-sided normal approximation
+        from scipy.stats import binomtest
+
+        p = binomtest(min(wins, losses), nd, 0.5, alternative="two-sided").pvalue
     arr = np.asarray(deltas, dtype=np.float64)
     mean = float(arr.mean())
     rng = np.random.default_rng(seed)
@@ -443,7 +446,7 @@ async def main():
                 d = paired_delta(runs_n["engram"], runs_n[base], qrels_n, qids_n)
                 sig = "n.s." if d["lo"] <= 0 <= d["hi"] else "SIGNIFICANT"
                 print(
-                    f"  paired engram−{base}: Δave_nDCG@10={d['mean']:+.4f} "
+                    f"  paired engram-{base}: mean_delta_nDCG@10={d['mean']:+.4f} "
                     f"95%CI[{d['lo']:+.4f},{d['hi']:+.4f}] "
                     f"win/tie/loss={d['wins']}/{d['ties']}/{d['losses']} "
                     f"sign-p={d['p']:.3f} ({sig})"

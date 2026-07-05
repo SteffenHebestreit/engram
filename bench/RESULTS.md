@@ -396,6 +396,72 @@ through more fusion/embedding signals.
 
 ---
 
+## Benchmark 1f — fine-tuning the reranker from feedback (the lever, moved — but domain-locked)
+
+§1e showed the reranker is *the* lever. B5 asks the next question: can we push it
+further by **fine-tuning it on relevance feedback**? engram's differentiator is the
+(query -> used-chunk) feedback it records; a natural use is to mine that into
+`(query, positive, hard-negative)` triples and fine-tune the cross-encoder
+(`bench/finetune_reranker.py`). We fine-tuned `bge-reranker-v2-m3` on **SciFact-train**
+qrels (809 queries; hard negatives = top-50 dense misses), then measured on held-out
+**SciFact-test** and, as a generalization probe, on **NFCorpus** — via a direct
+**paired** A/B (`bench/paired_reranker.py`: identical dense top-50 per query, only the
+reranker swaps).
+
+> **This is a MECHANISM demonstration on a PROXY, not a validation of engram's feedback
+> path.** It uses curated, complete BEIR train-qrels as a stand-in for real
+> (query -> used-chunk) usage feedback — which is positive-only, sparse and
+> selection-biased. B5 does **not** show "the feedback pipeline works" in production; it
+> shows what supervised reranker fine-tuning on clean labels does, as an upper bound.
+
+**The decisive, clean finding — a single-domain fine-tune REGRESSES cross-domain:**
+
+| paired Δ nDCG@10 (fine-tuned − base), dense+rerank arm | Δ | 95% CI | exact sign-p |
+|---|---|---|---|
+| **NFCorpus (cross-domain, zero doc overlap)** | **−0.0228** | [−0.033, −0.013] | **0.00012 (robust)** |
+| SciFact (in-domain) | +0.0417 | [+0.017, +0.068] | 0.063 (n.s.) |
+
+The cross-domain regression is B5's **strongest, cleanest result**: significant by the
+exact sign test, tight CI, zero train/test document overlap, and consistent across all
+three rerank arms (dense+rerank, hybrid+rerank, engram) and Recall@10 + MAP. A reranker
+fine-tuned on one domain **trades general competence for local gain**. *(This is n=1
+config / n=1 transfer domain / single seed; the exact mechanism — domain overfit vs.
+catastrophic forgetting vs. label noise vs. length mismatch — is not isolated.)*
+
+**The in-domain gain is real in direction but must not be overstated:**
+
+- It is **directional / bootstrap-positive but NOT significant** by the exact two-sided
+  sign test (p=0.063; 51 win / 216 tie / 33 loss — 72% ties, only 84 decisive queries,
+  mean magnitude- not breadth-driven). *(An earlier "p=0.0495" was an uncorrected normal
+  approximation — now fixed to an exact binomial test in `compare.py::paired_delta`.)*
+- It is an **optimistic upper bound**: 181/283 (64%) of test-relevant documents were
+  seen during training (paired with other queries) on the shared SciFact corpus, so the
+  reranker could learn a corpus/document prior, not only a transferable ranking signal.
+  A doc-disjoint re-mine would give the clean number.
+- Effect size is a **range**, not a point: +1.7 to +4.2 on the isolated arm, +2.6 in the
+  full engram arm — and **not SOTA even in-domain**: `hybrid+rerank` on the *base*
+  reranker (0.7736) still beats engram on the *fine-tuned* reranker (0.7492).
+- This run trained at `max_length=256` but was evaluated at 512 (a confound; the tool
+  now defaults to 512 to match eval).
+
+**What ships, and what doesn't:**
+
+- **Ship the pipeline** (`bench/finetune_reranker.py` + `bench/paired_reranker.py` +
+  tests) as an **opt-in, per-deployment / per-tenant** tool — fine-tune on *your*
+  corpus's feedback for a local lift.
+- **Do not change the default reranker.** The robust cross-domain regression is the
+  decisive reason a single fine-tuned reranker must not ship globally.
+- Unvalidated, honest next steps: engram's **real** usage-feedback path, a
+  **leakage-controlled** (doc-disjoint) re-mine, **matched train/eval length**, and
+  **multi-seed** variance. A global fine-tune would need diverse cross-domain feedback
+  or per-tenant adapters.
+
+**Takeaway:** per-deployment reranker fine-tuning is a **promising opt-in lever** with
+large-but-leakage-inflated in-domain gains and a **robust cross-domain regression** on
+curated labels. Not (yet) a validated product capability, and not a new default.
+
+---
+
 ## Benchmark 2 — Multi-hop retrieval (HotpotQA)
 
 The turf graph-RAG systems (HippoRAG, GraphRAG) compete on: questions whose
