@@ -13,6 +13,7 @@ tests pin the exact math.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Protocol
 
 from .registry import Registry
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
     from .channels import VectorChannel
     from .config import Settings
     from .store import Store
+
+log = logging.getLogger(__name__)
 
 
 # ── Fusion ──────────────────────────────────────────────────────────────────
@@ -117,6 +120,10 @@ def get_expander(name: str) -> Expander:
 # ── Proximity ───────────────────────────────────────────────────────────────
 # Graph-proximity indication value per expanded sibling (parallel to the
 # siblings list), feeding both the inherited score and the fused score.
+# "decay" (fixed per-hop fade) is the only built-in: GDS personalized PageRank
+# was removed after benchmarks (HotpotQA + MuSiQue) measured no quality lift
+# over decay while being the single heaviest store op — see docs/engram-db.md.
+# A custom proximity can still be registered via the engram.plugins entry point.
 
 Proximity = Callable[
     ["Store", list[str], list[dict[str, Any]], "Settings"],
@@ -137,30 +144,6 @@ def _decay_proximity(sib: dict[str, Any], settings: "Settings") -> float:
     )
 
 
-@PROXIMITIES.register("ppr")
-async def _proximity_ppr(
-    store: "Store",
-    seed_ids: list[str],
-    siblings: list[dict[str, Any]],
-    settings: "Settings",
-) -> list[float]:
-    """Graph-activation proximity from the seeds (personalized PageRank on the
-    Neo4j backend), with the decay table as the per-sibling fallback when the
-    backend reports no graph-proximity capability (e.g. GDS missing, or the
-    pgvector backend)."""
-    ppr: dict[str, float] | None = None
-    if siblings:
-        sibling_ids = list({s["id"] for s in siblings})
-        ppr = await store.graph_proximity(
-            seed_ids, sibling_ids, settings.ppr_damping
-        )
-    out: list[float] = []
-    for sib in siblings:
-        value = ppr.get(sib["id"]) if ppr else None
-        out.append(value if value is not None else _decay_proximity(sib, settings))
-    return out
-
-
 @PROXIMITIES.register("decay")
 async def _proximity_decay(
     store: "Store",
@@ -172,4 +155,13 @@ async def _proximity_decay(
 
 
 def get_proximity(name: str) -> Proximity:
+    if name == "ppr":
+        # "ppr" was a valid mode before its removal, with a documented
+        # degrade-to-decay contract whenever PPR was unavailable. Honor that
+        # contract for stale configs/requests instead of failing every search.
+        log.warning(
+            "graph_proximity_mode='ppr' was removed (no measured quality over "
+            "decay at ~65% of store latency — docs/engram-db.md); using 'decay'"
+        )
+        return PROXIMITIES.get("decay")
     return PROXIMITIES.get(name)

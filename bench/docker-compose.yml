@@ -7,8 +7,8 @@ services:
     image: neo4j:5.26-community
     environment:
       NEO4J_AUTH: neo4j/benchmark
-      # GDS enables engram's personalized-PageRank proximity (used by the
-      # multi-hop benchmark; the BEIR runner uses decay and ignores it)
+      # GDS is only needed for the community layer these benches don't use;
+      # kept so the stack matches the root compose (proximity is decay-only)
       NEO4J_PLUGINS: '["graph-data-science"]'
       NEO4J_server_memory_heap_max__size: 2G
       NEO4J_server_memory_pagecache_size: 1G
@@ -83,10 +83,12 @@ services:
       NEO4J_PASSWORD: benchmark
       EMBEDDING_DIM: "1024"
       # YAKE keywords (no LLM) build the shared-keyword graph; all channels on;
-      # GDS personalized-PageRank proximity = engram's HippoRAG-style mechanism
+      # decay proximity (PPR was removed after this bench measured it adds no
+      # quality over decay — the historical PPR rows in RESULTS/engram-db.md
+      # came from this arm when "ppr" still existed)
       METADATA_EXTRACTOR: yake
       HYDE_ENABLED: "false"
-      GRAPH_PROXIMITY_MODE: ppr
+      GRAPH_PROXIMITY_MODE: decay
       RERANKER_STRATEGY: local
       TOP_K_PER_INDEX: "100"
       SEED_COUNT: "10"

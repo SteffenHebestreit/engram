@@ -35,7 +35,7 @@ is RAGFlow / Weaviate (engines) and Zep / Mem0 (memory).
 |---|---|---|---|
 | Hybrid retrieval (dense+lexical+fusion) | 4 channels, DBSF convex fusion | Weaviate/RAGFlow have hybrid; ours adds 3 dense views + learned-sparse | **TS** |
 | Reranking | cross-encoder + Qwen3 sidecar + ColBERT strategy + autocut | parity; Qwen3-4B swing still unmeasured | **TS** (CA pending bench) |
-| Graph-augmented ranking | NEXT_CHUNK + HAS_KEYWORD + **PPR proximity in the ranker** | most bolt graph on *beside* retrieval (GraphRAG); ours is *in* the fused score — but rigorous benches show it's a **robustness floor** (helps weak embedders, n.s. with bge-m3 on multi-hop, even with PPR) | **TS** |
+| Graph-augmented ranking | NEXT_CHUNK + HAS_KEYWORD + **decay proximity in the ranker** (PPR removed: zero measured lift at ~65% of store latency) | most bolt graph on *beside* retrieval (GraphRAG); ours is *in* the fused score — but rigorous benches show it's a **robustness floor** (helps weak embedders, n.s. with bge-m3 on multi-hop, even when PPR was on) | **TS** |
 | Contextual Retrieval | embeddings **+ BM25**, built into ingest | LangChain has ContextualCompression (different); few engines bake in Anthropic-style contextual ingest | **CA** (measurement gated) |
 | Multi-tenant isolation | per-doc `tenant_id`, all 4 reads, 0%-leak test | Weaviate has it; frameworks/most engines don't | **TS** (CA vs frameworks) |
 | Recency / temporal | exponential decay, post-rerank blend | memory systems have recency; RAG engines usually don't | **TS** (vs memory) / **CA** (vs RAG) |

@@ -28,7 +28,7 @@ async def rerank(
 
     Returning None (rather than raising) lets the search pipeline fall back to
     the fused score and keep working when the reranker is down, the same way
-    HyDE and PPR degrade. Any connection error, HTTP error or malformed
+    HyDE and sparse degrade. Any connection error, HTTP error or malformed
     response collapses to None.
 
     Supports two wire formats:

@@ -17,11 +17,13 @@ A full eval campaign (latency profiling + scale sweep + quality on SciFact,
 HotpotQA, MuSiQue + a chunking ablation, all on local CPU models) settled the
 store question and reshaped the Engram-DB design:
 
-1. **Drop PPR — the one unambiguous win.** Set `GRAPH_PROXIMITY_MODE=decay`:
-   Personalized PageRank adds **zero** quality over trivial decay (confirmed on
-   *saturated* HotpotQA **and** *non-saturated* MuSiQue) yet is the biggest,
-   fastest-growing store cost — **~65% of latency at 20k; removing it makes Neo4j
-   2.7× faster** (178→67 ms). Applies to any backend.
+1. **Drop PPR — the one unambiguous win.** *(Status 2026-07: implemented — PPR
+   was removed from the codebase; `decay` is the only built-in proximity and the
+   `PPR_DAMPING` flag is gone. The PPR rows below are the historical measurements
+   that justified the removal.)* Personalized PageRank adds **zero** quality over
+   trivial decay (confirmed on *saturated* HotpotQA **and** *non-saturated*
+   MuSiQue) yet is the biggest, fastest-growing store cost — **~65% of latency at
+   20k; removing it makes Neo4j 2.7× faster** (178→67 ms). Applies to any backend.
 2. **Backend choice is scale-dependent (decay vs decay; quality ~tied).** The
    earlier "pgvector is ~2× faster" was an artifact of comparing against Neo4j+PPR.
    Fair comparison: **pgvector wins at small scale** (28 vs 52 ms @2k, simpler ops)

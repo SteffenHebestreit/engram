@@ -3,7 +3,7 @@
 Runs fully in-process (no Neo4j/Postgres), so unlike the other backend tests it
 never skips. Exercises ingest → vector + fulltext + native-adjacency graph
 expansion → the full search pipeline, plus multi-tenant isolation, recency,
-feedback, and pickle persistence. graph_proximity is None by design (decay path).
+feedback, and pickle persistence. Graph proximity is per-hop decay by design.
 """
 
 import hashlib
@@ -77,9 +77,6 @@ async def test_end_to_end(monkeypatch):
     rel = {(s["id"], s["via"]) for s in sibs}
     assert (ids[1], "sequence") in rel       # chunk 1 follows chunk 0
     assert (ids[2], "keyword") in rel        # chunk 2 shares "alpha" with chunk 0
-
-    # decay by design — no PPR
-    assert await store.graph_proximity([ids[0]], ids, 0.85) is None
 
     # full pipeline end to end
     async def fake_embed_text(client, text):

@@ -7,7 +7,8 @@ HippoRAG reports.
 
 Unlike the BEIR run, engram here uses its FULL graph pipeline:
   * YAKE keyword extraction (no LLM) -> shared-keyword graph linking passages
-  * keyword-sibling graph expansion + GDS personalized-PageRank proximity
+  * keyword-sibling graph expansion + per-hop decay proximity (the historical
+    PPR arm measured a tie with decay here, which led to PPR's removal)
 so a passage retrieved for one hop can pull in its bridge-linked partner.
 
 Systems (all over MiniLM embeddings / ms-marco cross-encoder, same corpus):

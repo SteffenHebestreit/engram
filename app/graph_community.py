@@ -22,13 +22,30 @@ from typing import Any
 from neo4j import AsyncDriver
 
 from .config import get_settings
-from .graph_ppr import gds_available
 from .profiles import resolve_profile
 
 log = logging.getLogger(__name__)
 
 # in-memory GDS projection used for Leiden community detection
 COMMUNITY_GRAPH = "engram_community"
+
+# None = not yet probed; probed once per process, since the plugin set only
+# changes with a database restart
+_gds_available: bool | None = None
+
+
+async def gds_available(driver: AsyncDriver) -> bool:
+    """Whether the Graph Data Science plugin is installed (probed once)."""
+    global _gds_available
+    if _gds_available is None:
+        try:
+            async with driver.session() as session:
+                result = await session.run("RETURN gds.version() AS v")
+                await result.single()
+            _gds_available = True
+        except Exception:
+            _gds_available = False
+    return _gds_available
 
 
 async def detect_communities(

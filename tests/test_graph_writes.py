@@ -42,15 +42,7 @@ class _Driver:
         return _Session(self.calls)
 
 
-@pytest.fixture
-def no_invalidate(monkeypatch):
-    async def _noop(driver):
-        return None
-
-    monkeypatch.setattr(graph, "invalidate_ppr_projection", _noop)
-
-
-async def test_upsert_entities_builds_cypher_and_params(no_invalidate):
+async def test_upsert_entities_builds_cypher_and_params():
     driver = _Driver()
     n = await graph.upsert_entities(
         driver,
@@ -66,7 +58,7 @@ async def test_upsert_entities_builds_cypher_and_params(no_invalidate):
     ]
 
 
-async def test_upsert_relations_sanitizes_label_and_type(no_invalidate):
+async def test_upsert_relations_sanitizes_label_and_type():
     driver = _Driver()
     n = await graph.upsert_relations(
         driver,
@@ -84,13 +76,13 @@ async def test_upsert_relations_sanitizes_label_and_type(no_invalidate):
     ]
 
 
-async def test_upsert_empty_items_is_a_noop(no_invalidate):
+async def test_upsert_empty_items_is_a_noop():
     driver = _Driver()
     assert await graph.upsert_entities(driver, "X", []) == 0
     assert await graph.upsert_relations(driver, "A", "R", "B", []) == 0
     assert driver.calls == []
 
 
-async def test_upsert_entities_rejects_unusable_label(no_invalidate):
+async def test_upsert_entities_rejects_unusable_label():
     with pytest.raises(ValueError, match="invalid label"):
         await graph.upsert_entities(_Driver(), "***", [{"key": "x"}])

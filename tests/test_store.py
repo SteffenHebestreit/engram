@@ -27,6 +27,18 @@ def test_unknown_backend_raises_listing_options():
         create_store(Settings(store_backend="redis"))
 
 
+def test_builtin_backend_with_failed_driver_import_reports_the_real_cause(monkeypatch):
+    # a built-in backend whose driver import failed must NOT surface as
+    # "unknown store" (reads as a name typo); it names the missing driver
+    import app.store as store_mod
+
+    monkeypatch.setitem(
+        store_mod._import_failures, "fakedb", "No module named 'fakedb_driver'"
+    )
+    with pytest.raises(ImportError, match="fakedb_driver"):
+        create_store(Settings(store_backend="fakedb"))
+
+
 async def test_neo4j_store_vector_search_delegates_with_channel_index(monkeypatch):
     captured = {}
 
@@ -49,12 +61,3 @@ async def test_neo4j_store_vector_search_delegates_with_channel_index(monkeypatc
     assert out == [{"id": "x"}]
     # the store passes its own driver and the channel's index name through
     assert captured["args"] == ("sentinel-driver", "chunk_content_idx", [0.1, 0.2], 5)
-
-
-async def test_neo4j_store_graph_proximity_delegates_to_ppr(monkeypatch):
-    async def fake_ppr(driver, seed_ids, candidate_ids, damping):
-        return {"c": 0.5}
-
-    monkeypatch.setattr(graph, "ppr_proximity", fake_ppr)
-    store = Neo4jStore(driver=None)
-    assert await store.graph_proximity(["s"], ["c"], 0.85) == {"c": 0.5}

@@ -9,10 +9,9 @@ from .profiles import GraphProfile
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # storage backend: "neo4j" (graph + vector in one store, with GDS
-    # personalized-PageRank proximity) or "pgvector" (PostgreSQL + pgvector — a
-    # lighter graph-lite alternative; sequence/keyword siblings still work, but
-    # graph proximity degrades to per-hop decay since there is no GDS PPR)
+    # storage backend: "neo4j" (graph + vector in one store, with the GDS-backed
+    # community layer), "pgvector" (PostgreSQL + pgvector — a lighter graph-lite
+    # alternative) or "engramdb" (embedded, no external database service)
     store_backend: str = "neo4j"
 
     # graph database (Neo4j backend)
@@ -68,15 +67,20 @@ class Settings(BaseSettings):
     query_instruction: str = ""
     passage_instruction: str = ""
 
-    # learned-sparse (BGE-M3 lexical) retrieval signal — opt-in. BGE-M3 already
+    # learned-sparse (BGE-M3 lexical) retrieval signal. BGE-M3 already
     # produces a sparse term-weight vector alongside its dense one; engram
     # normally discards it. When enabled, chunk + query sparse weights are
     # fetched from a multi-output endpoint and folded into the fused score as an
-    # exact-term signal (measured +4 nDCG@10 over dense alone). It re-scores the
-    # candidate pool, so no sparse index is needed; the dense path is untouched.
+    # exact-term signal (measured +1.1 nDCG@10 / +1.8 R@10 at the default
+    # rerank depth on SciFact, neutral-positive on NFCorpus — RESULTS §1c). It
+    # re-scores the candidate pool, so no sparse index is needed; the dense
+    # path is untouched.
     # Endpoint contract: POST {sparse_api_base}/embed_sparse {"input": [texts]}
     # -> {"data": [{"index": i, "lexical_weights": {token: weight}}]}.
-    sparse_enabled: bool = False
+    # Default True = auto-engage: the signal only activates when sparse_api_base
+    # is configured (empty base -> the sparse calls no-op and the dense pipeline
+    # is byte-identical), so the flag is purely a fine-tuning off-switch.
+    sparse_enabled: bool = True
     sparse_api_base: str = ""
     sparse_api_key: str = ""
     sparse_model: str = "BAAI/bge-m3"
@@ -300,8 +304,13 @@ class Settings(BaseSettings):
     autocut_min_gap: float = 0.25  # of the min-max normalized score range
 
     # HyDE: for short queries, embed an LLM-written hypothetical answer
-    # blended with the query embedding (lexical channel keeps the raw query)
-    hyde_enabled: bool = True
+    # blended with the query embedding (lexical channel keeps the raw query).
+    # Default False: no quality benchmark measured HyDE as a lift (every
+    # head-to-head ran with it off, and the related query-expansion probe was a
+    # clean wash under the reranker — RESULTS §1g), it costs an LLM round trip
+    # per short query, and default-on forces an LLM endpoint dependency the
+    # base setup shouldn't need. Opt in per deployment or per request.
+    hyde_enabled: bool = False
     hyde_max_query_words: int = 8
     hyde_query_weight: float = 0.5  # share of the original query in the blend
 
@@ -329,15 +338,13 @@ class Settings(BaseSettings):
     # relations loaded via the /graph/entities + /graph/relations endpoints
     graph_profile: GraphProfile | None = None
 
-    # graph proximity: "decay" = fixed per-hop decay (default), "ppr" =
-    # personalized PageRank over the chunk/keyword graph via Neo4j GDS (falls back
-    # to decay when GDS is unavailable). Default is "decay": benchmarks (HotpotQA +
-    # MuSiQue) showed PPR adds no measurable quality over decay while being the
-    # single most expensive, fastest-growing store op (~65% of latency at 20k docs,
-    # needing the GDS plugin). Opt into "ppr" only if your corpus proves it helps.
-    # See docs/engram-db.md.
+    # graph proximity strategy (see app/pipeline.py PROXIMITIES). "decay" (fixed
+    # per-hop fade) is the only built-in: GDS personalized PageRank was REMOVED
+    # after benchmarks (HotpotQA + MuSiQue) measured no quality lift over decay
+    # at dominant cost (~65% of store latency at 20k docs + the GDS plugin) —
+    # see docs/engram-db.md. The flag remains as the registry seam for custom
+    # proximity strategies registered via the engram.plugins entry point.
     graph_proximity_mode: str = "decay"
-    ppr_damping: float = 0.85
 
     # per-channel weights when fusing the default three vector indexes; these
     # feed the built-in channel set (see app/channels.py)
@@ -421,7 +428,6 @@ SEARCH_TUNABLE_FIELDS: frozenset[str] = frozenset(
         "fusion_strategy",
         "expander_strategy",
         "graph_proximity_mode",
-        "ppr_damping",
         "content_channel_weight",
         "summary_channel_weight",
         "keywords_channel_weight",

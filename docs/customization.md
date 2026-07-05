@@ -48,7 +48,7 @@ skipped, never fatal).
 | Channel embed-source | `CHANNEL_SOURCES` | (per channel `source`) | `text`/`summary`/`keywords` | [app/channels.py](../app/channels.py) |
 | Score fusion | `FUSIONS` | `FUSION_STRATEGY` | `dbsf_convex` | [app/pipeline.py](../app/pipeline.py) |
 | Graph expansion | `EXPANDERS` | `EXPANDER_STRATEGY` | `sequence_keyword` | [app/pipeline.py](../app/pipeline.py) |
-| Graph proximity | `PROXIMITIES` | `GRAPH_PROXIMITY_MODE` | `decay` (`ppr` opt-in) | [app/pipeline.py](../app/pipeline.py) |
+| Graph proximity | `PROXIMITIES` | `GRAPH_PROXIMITY_MODE` | `decay` (only built-in) | [app/pipeline.py](../app/pipeline.py) |
 | Reranker | `RERANKERS` | `RERANKER_STRATEGY` | `http` | [app/rerank.py](../app/rerank.py) |
 
 ### Chunker
@@ -101,11 +101,10 @@ expander could walk typed domain relations (see *Special graphs* below).
 
 ### Proximity
 `async (store, seed_ids, siblings, settings) -> list[float]` parallel to
-`siblings`. Built-ins: `decay` (fixed per-hop fade — the **default**) and `ppr`
-(graph-activation proximity — Personalized PageRank on the neo4j backend, with a
-per-sibling decay fallback when the store reports no proximity capability). PPR is
-opt-in: benchmarks showed it matches decay on quality while being far more
-expensive at scale (see [engram-db.md](engram-db.md)).
+`siblings`. Built-in: `decay` (fixed per-hop fade — the only one). GDS
+Personalized PageRank was removed after benchmarks showed it matches decay on
+quality while being the single most expensive store op at scale (see
+[engram-db.md](engram-db.md)); the seam stays for custom strategies.
 
 ### Reranker
 `async (client, query, texts) -> list[float] | None`, one score per text in
@@ -124,20 +123,17 @@ pipeline seams, so a third-party backend can register via `engram.plugins`.
 
 | Backend | `STORE_BACKEND` | What you get |
 |---|---|---|
-| Neo4j | `neo4j` (default) | graph + vector in one store; GDS Personalized-PageRank proximity; structured-entity ingest; community synthesis |
+| Neo4j | `neo4j` (default) | graph + vector in one store; structured-entity ingest; GDS-backed community synthesis |
 | pgvector | `pgvector` | PostgreSQL + pgvector: vector (HNSW/cosine) + fulltext (`tsvector`) + sequence/keyword siblings |
-| Engram-DB | `engramdb` | **Embedded, no server** ([app/store_engramdb.py](../app/store_engramdb.py)): in-process vector + BM25 + **native-adjacency** graph (NEXT_CHUNK / keyword) + decay. Purpose-built from the evaluation — only the parts that pull their weight, none of the overhead. Prototype: brute-force ANN + optional pickle snapshot (`ENGRAMDB_PATH`); **no** PPR/GDS, community synthesis, or structured-entity graph. See [engram-db.md](engram-db.md). |
+| Engram-DB | `engramdb` | **Embedded, no server** ([app/store_engramdb.py](../app/store_engramdb.py)): in-process vector + BM25 + **native-adjacency** graph (NEXT_CHUNK / keyword) + decay. Purpose-built from the evaluation — only the parts that pull their weight, none of the overhead. Prototype: brute-force ANN + optional pickle snapshot (`ENGRAMDB_PATH`); **no** community synthesis or structured-entity graph. See [engram-db.md](engram-db.md). |
 
 All share the exact same retrieval pipeline and scoring math; they differ only in
 capabilities a given backend can't (or deliberately doesn't) provide:
 
-- **No graph-activation proximity.** pgvector has no GDS PageRank, so
-  `graph_proximity` returns `None` and the `ppr` strategy transparently falls
-  back to per-hop **decay** (the same path used when the GDS plugin is missing).
-  Sequence (`NEXT_CHUNK` → `seq ± hops`) and keyword (`HAS_KEYWORD` → a
-  `chunk_keywords` join table) siblings still work.
 - **No structured-entity graph.** `POST /graph/entities` and `/graph/relations`
-  are neo4j-only; on pgvector they return `501 Not Implemented`.
+  are neo4j-only; on pgvector they return `501 Not Implemented`. Sequence
+  (`NEXT_CHUNK` → `seq ± hops`) and keyword (`HAS_KEYWORD` → a
+  `chunk_keywords` join table) siblings work on every backend.
 
 Run the pgvector backend:
 
@@ -263,8 +259,8 @@ properties travel as query parameters.
 ### 2. Declare them in a graph profile
 
 A `GRAPH_PROFILE` ([app/profiles.py](../app/profiles.py)) lists the node labels
-and relationships the GDS projection should span, so Personalized PageRank can
-spread activation through your entities:
+and relationships the GDS community projection should span, so Leiden community
+detection clusters through your entities:
 
 ```json
 {
@@ -285,9 +281,9 @@ graph. Link chunks to entities (e.g. `(:Chunk)-[:ABOUT]->(:EbmCode)`) and the
 projected graph bridges unstructured text and structured rules.
 
 > Retrieval candidates remain chunk-shaped (the median/MMR/rerank stages assume
-> chunk text + `content_embedding`). Entities improve *proximity*; to surface
-> entity-linked chunks as candidates, register an expander that returns those
-> chunks as siblings.
+> chunk text + `content_embedding`). Entities shape the *community layer*; to
+> surface entity-linked chunks as candidates, register an expander that returns
+> those chunks as siblings (a custom proximity strategy can then weight them).
 
 ---
 
@@ -329,8 +325,8 @@ the process-wide settings.
 ### Presets
 
 A `preset` key selects a named bundle of tunable overrides ([app/presets.py](../app/presets.py)):
-`cheap` (no HyDE/reranker, decay proximity, shallower channels), `balanced` (the
-defaults), `max_quality` (wider recall + diversity + deeper rerank). Explicit
+`cheap` (no reranker, shallower channels), `balanced` (the defaults),
+`max_quality` (HyDE on, wider recall + diversity + deeper rerank). Explicit
 fields override the preset; a process-wide default comes from `SEARCH_PRESET`.
 
 ```json

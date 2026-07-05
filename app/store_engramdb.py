@@ -14,14 +14,13 @@ their weight, and leaves out the overhead that didn't:
                         chunk ids) and HAS_KEYWORD (keyword → chunk ids), traversed
                         directly. The eval showed a SQL keyword self-join is the
                         worst-scaling store op; native adjacency is the fix.
-  * proximity         → **decay only** (`graph_proximity` returns None → the
-                        pipeline uses per-hop decay). PPR/PageRank is deliberately
-                        omitted: it added no measurable quality for ~65 % of the
-                        latency at scale.
+  * proximity         → per-hop decay (the pipeline's only built-in; PPR was
+                        removed project-wide after it added no measurable
+                        quality for ~65 % of the latency at scale).
 
 Supported: multi-tenant isolation, recency, contextual retrieval (+ BM25),
 learned-sparse re-scoring, near-duplicate links, implicit feedback. Deliberately
-**not** supported (no measured payoff here, all the cost): PPR/GDS, community
+**not** supported (no measured payoff here, all the cost): community
 synthesis, structured-entity graph — those stay Neo4j-only.
 
 Persistence: an optional pickle snapshot at `path` (in-memory only when `path` is
@@ -663,13 +662,6 @@ class EngramDBStore:
             {**self._hit(self._chunks[cid], s), "memory_score": s}
             for cid, s in scored.items()
         ]
-
-    async def graph_proximity(
-        self, seed_ids: list[str], candidate_ids: list[str], damping: float
-    ) -> dict[str, float] | None:
-        # by design: no PPR — the pipeline falls back to per-hop decay (the eval
-        # showed PPR adds no quality for the bulk of the latency)
-        return None
 
     # ── optional capabilities: deliberately unsupported ──────────────────────
     async def detect_communities(self, min_size: int) -> list[dict[str, Any]] | None:

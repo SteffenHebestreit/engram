@@ -97,7 +97,7 @@ def _timed(label: str, fn):
 def _instrument_store(store) -> None:
     """Wrap every store read so its wall time lands in the active query bucket."""
     for name in (
-        "vector_search", "fulltext_search", "fetch_siblings", "graph_proximity",
+        "vector_search", "fulltext_search", "fetch_siblings",
         "get_near_dup_links", "get_sparse_weights", "get_chunk_recency",
         "nearest_chunks",
     ):
@@ -160,7 +160,7 @@ def _bucketize(q: dict[str, list[float]]) -> dict[str, float]:
     # their critical-path cost is the SLOWEST one, not their sum
     concurrent = q.get("store.vector_search", []) + q.get("store.fulltext_search", [])
     retrieval = max(concurrent) if concurrent else 0.0
-    graph = s("store.fetch_siblings") + s("store.graph_proximity")
+    graph = s("store.fetch_siblings")
     batched = (
         s("store.get_near_dup_links")
         + s("store.get_sparse_weights")
@@ -276,7 +276,7 @@ async def main() -> None:
     print(f"    ├─ retrieval  {statistics.mean(col('store.retrieval'))*1000:8.2f}   "
           f"(max of concurrent vector channels + fulltext)")
     print(f"    ├─ graph      {statistics.mean(col('store.graph'))*1000:8.2f}   "
-          f"(siblings + proximity/PPR)")
+          f"(sibling expansion)")
     print(f"    └─ batched    {statistics.mean(col('store.batched'))*1000:8.2f}   "
           f"(near-dup / sparse / recency reads)")
     print(f"  CPU/other       {cpu_mean:8.2f}   {_pct(cpu_mean, e_mean):5.1f}%   "

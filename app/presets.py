@@ -23,12 +23,11 @@ from .config import SEARCH_TUNABLE_FIELDS
 PRESETS: dict[str, dict] = {
     # the documented defaults: no overlay
     "balanced": {},
-    # minimize per-query latency/cost: no HyDE LLM hop, no cross-encoder, decay
-    # proximity instead of GDS PageRank, shallower channels
+    # minimize per-query latency/cost: no HyDE LLM hop, no cross-encoder,
+    # shallower channels
     "cheap": {
         "hyde_enabled": False,
         "reranker_enabled": False,
-        "graph_proximity_mode": "decay",
         "top_k_per_index": 8,
         "seed_count": 4,
     },

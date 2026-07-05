@@ -157,11 +157,6 @@ class Neo4jStore:
     ) -> list[dict]:
         return []  # agent-memory boost not implemented for the Neo4j backend yet
 
-    async def graph_proximity(
-        self, seed_ids: list[str], candidate_ids: list[str], damping: float
-    ) -> dict[str, float] | None:
-        return await graph.ppr_proximity(self._driver, seed_ids, candidate_ids, damping)
-
     # ── community synthesis ──────────────────────────────────────────────────
     async def detect_communities(
         self, min_size: int

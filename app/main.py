@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 
+from . import __version__
 from .config import get_settings
 from .embeddings import embed_text
 from .ingest import ingest_document
@@ -52,7 +53,7 @@ async def lifespan(app: FastAPI):
     await app.state.store.close()
 
 
-app = FastAPI(title="engram", version="0.5.0", lifespan=lifespan)
+app = FastAPI(title="engram", version=__version__, lifespan=lifespan)
 
 
 @app.get("/health")

@@ -8,15 +8,16 @@ from .channels import resolve_vector_channels
 from .config import get_settings
 
 # Extracted clusters, re-exported so existing callers and test monkeypatch seams
-# (graph.ppr_proximity, graph.get_chunk_recency, graph.detect_communities, ...)
-# keep resolving through this module unchanged:
-#   graph_ppr.py       — PPR proximity + the shared GDS availability probe
+# (graph.get_chunk_recency, graph.detect_communities, ...) keep resolving
+# through this module unchanged:
 #   graph_community.py — Leiden detection + Community-node persistence
+#                        (+ the GDS availability probe)
 #   graph_feedback.py  — memory write-path (feedback / near-dup links / recency)
 from .graph_community import (  # noqa: F401 — re-exported names
     COMMUNITY_GRAPH,
     community_vectors,
     detect_communities,
+    gds_available,
     list_communities,
     save_communities,
 )
@@ -24,12 +25,6 @@ from .graph_feedback import (  # noqa: F401 — re-exported names
     get_chunk_recency,
     get_near_dup_links,
     record_feedback,
-)
-from .graph_ppr import (  # noqa: F401 — re-exported names
-    PPR_GRAPH,
-    gds_available,
-    invalidate_ppr_projection,
-    ppr_proximity,
 )
 from .schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
 from .store_common import (
@@ -211,8 +206,6 @@ async def save_document(
             """,
             doc_id=doc_id,
         )
-    # the GDS projection (if any) is a snapshot; force a re-project
-    await invalidate_ppr_projection(driver)
 
 
 async def delete_document(driver: AsyncDriver, doc_id: str) -> int | None:
@@ -236,7 +229,6 @@ async def delete_document(driver: AsyncDriver, doc_id: str) -> int | None:
         if record is None:
             return None
         await session.run("MATCH (k:Keyword) WHERE NOT (k)<-[:HAS_KEYWORD]-() DELETE k")
-    await invalidate_ppr_projection(driver)
     return record["chunk_count"]
 
 
@@ -388,7 +380,6 @@ async def upsert_entities(
             rows=rows,
         )
         record = await result.single()
-    await invalidate_ppr_projection(driver)
     return record["n"]
 
 
@@ -431,7 +422,6 @@ async def upsert_relations(
             rows=rows,
         )
         record = await result.single()
-    await invalidate_ppr_projection(driver)
     return record["n"]
 
 

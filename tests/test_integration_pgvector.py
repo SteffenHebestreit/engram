@@ -103,7 +103,7 @@ async def test_ingest_and_search_end_to_end(monkeypatch):
         kw = relations[(chunk_ids[2], "keyword")]
         assert (kw["direction"], kw["distance"], kw["strength"]) == ("lateral", 1, 1.0)
 
-        # --- full search pipeline (graph_proximity -> None -> decay fallback) ---
+        # --- full search pipeline (per-hop decay proximity) ---
         async def fake_embed_text(client, text):
             return fake_embedding(chunks[0])
 

@@ -83,21 +83,23 @@ def patched(monkeypatch):
             sibs.append(_sib("E", "B", "keyword", "lateral", 1, 2.0))
         return sibs
 
-    async def fake_ppr(driver, seed_ids, candidate_ids, damping):
-        return None  # exercise the decay fallback by default
-
     async def fake_rerank(client, query, texts):
         return [RERANK_SCORES[t] for t in texts]
 
     async def fake_invalidated(driver, doc_ids):
         return set()  # nothing superseded in the base fixture
 
+    async def fake_no_sparse_endpoint(client, text):
+        # sparse_enabled defaults True but no endpoint is configured in tests:
+        # the real embed_sparse_text returns None then (sparse stays inert)
+        return None
+
     monkeypatch.setattr(search_mod, "embed_text", fake_embed_text)
+    monkeypatch.setattr(search_mod, "embed_sparse_text", fake_no_sparse_endpoint)
     monkeypatch.setitem(rerank_mod.RERANKERS._items, "http", fake_rerank)
     monkeypatch.setattr(graph,"vector_search", fake_vector_search)
     monkeypatch.setattr(graph,"fulltext_search", fake_fulltext_search)
     monkeypatch.setattr(graph,"fetch_siblings", fake_fetch_siblings)
-    monkeypatch.setattr(graph,"ppr_proximity", fake_ppr)
     monkeypatch.setattr(graph,"invalidated_documents", fake_invalidated)
     return settings
 
@@ -187,6 +189,7 @@ async def test_sparse_signal_folds_into_fused_score(patched, monkeypatch):
 
 
 async def test_sparse_disabled_makes_no_extra_store_read(patched, monkeypatch):
+    patched.sparse_enabled = False  # the fine-tuning off-switch (default True)
     called = {"n": 0}
 
     async def boom_get_sparse(driver, chunk_ids):
@@ -196,28 +199,26 @@ async def test_sparse_disabled_makes_no_extra_store_read(patched, monkeypatch):
     monkeypatch.setattr(graph, "get_sparse_weights", boom_get_sparse)
     results = await search_mod.search(Neo4jStore(None), None, "test query")
 
-    # sparse_enabled defaults False -> the sparse read is never attempted
+    # sparse disabled -> the sparse read is never attempted
     assert called["n"] == 0
     assert all(r.sparse_score == 0.0 for r in results)
 
 
-async def test_ppr_proximity_replaces_decay(patched, monkeypatch):
-    patched.graph_proximity_mode = "ppr"  # default is now "decay"; opt into PPR here
+async def test_sparse_default_without_endpoint_is_inert(patched, monkeypatch):
+    # sparse_enabled defaults True (auto-engage) but only activates when an
+    # endpoint is configured: no query sparse -> no store read, dense pipeline
+    # byte-identical (the fixture's embed_sparse_text already returns None)
+    called = {"n": 0}
 
-    async def fake_ppr(driver, seed_ids, candidate_ids, damping):
-        return {"D": 0.9, "E": 0.55}
+    async def boom_get_sparse(driver, chunk_ids):
+        called["n"] += 1
+        return {}
 
-    monkeypatch.setattr(graph,"ppr_proximity", fake_ppr)
+    monkeypatch.setattr(graph, "get_sparse_weights", boom_get_sparse)
     results = await search_mod.search(Neo4jStore(None), None, "test query")
-    by_id = {r.chunk_id: r for r in results}
 
-    # PPR values are used instead of the decay table; distance still reported
-    assert math.isclose(by_id["D"].graph_proximity, 0.9, abs_tol=1e-4)
-    assert by_id["D"].graph_distance == 1
-    assert math.isclose(
-        by_id["D"].retrieval_score, 0.9 * by_id["A"].retrieval_score, abs_tol=1e-4
-    )
-    assert math.isclose(by_id["E"].graph_proximity, 0.55, abs_tol=1e-4)
+    assert called["n"] == 0
+    assert all(r.sparse_score == 0.0 for r in results)
 
 
 async def test_autocut_trims_after_score_cliff(patched, monkeypatch):
@@ -337,9 +338,6 @@ async def test_invalidation_overfetch_rescues_starved_valid_replacement(monkeypa
     async def fake_siblings(driver, chunk_ids, kw_limit, max_hops):
         return []
 
-    async def fake_ppr(driver, seed_ids, candidate_ids, damping):
-        return None
-
     async def fake_invalidated(driver, doc_ids):
         return {"old"} & set(doc_ids)
 
@@ -347,7 +345,6 @@ async def test_invalidation_overfetch_rescues_starved_valid_replacement(monkeypa
     monkeypatch.setattr(graph, "vector_search", fake_vector_search)
     monkeypatch.setattr(graph, "fulltext_search", fake_fulltext_search)
     monkeypatch.setattr(graph, "fetch_siblings", fake_siblings)
-    monkeypatch.setattr(graph, "ppr_proximity", fake_ppr)
     monkeypatch.setattr(graph, "invalidated_documents", fake_invalidated)
 
     async def run(overfetch):

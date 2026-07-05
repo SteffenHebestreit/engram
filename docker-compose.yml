@@ -18,7 +18,8 @@ services:
       NEO4J_server_memory_heap_initial__size: 1G
       NEO4J_server_memory_heap_max__size: 2G
       NEO4J_server_memory_pagecache_size: 1G
-      # Graph Data Science (community) for personalized PageRank proximity
+      # Graph Data Science for the Leiden community layer (/communities/*);
+      # everything else runs without GDS
       NEO4J_PLUGINS: '["graph-data-science"]'
     volumes:
       - neo4j_data:/data

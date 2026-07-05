@@ -1,5 +1,7 @@
 import math
 
+import pytest
+
 from app import graph, pipeline
 from app.channels import resolve_vector_channels
 from app.config import Settings
@@ -71,12 +73,13 @@ async def test_decay_proximity_formulas():
     assert math.isclose(out[2], 0.7, abs_tol=1e-9)
 
 
-async def test_ppr_proximity_falls_back_to_decay_per_sibling(monkeypatch):
-    async def fake_ppr(driver, seed_ids, cand_ids, damping):
-        return {"X": 0.9}  # Y missing -> decay fallback
-
-    monkeypatch.setattr(graph, "ppr_proximity", fake_ppr)
-    sibs = [_sib("X", "sequence", 1, 1.0), _sib("Y", "sequence", 1, 1.0)]
-    out = await pipeline.get_proximity("ppr")(Neo4jStore(None), ["s"], sibs, Settings())
-    assert math.isclose(out[0], 0.9, abs_tol=1e-9)
-    assert math.isclose(out[1], 0.7, abs_tol=1e-9)  # 0.7 ** 1
+def test_ppr_proximity_removed_but_aliased_to_decay():
+    # PPR measured no quality lift at dominant cost (docs/engram-db.md) and was
+    # removed; "decay" is the only registered proximity strategy. A stale
+    # GRAPH_PROXIMITY_MODE=ppr (env or per-request tuning) must not 500 every
+    # search — it degrades to decay, the same contract "ppr" always had when
+    # PPR was unavailable.
+    assert "ppr" not in pipeline.PROXIMITIES
+    assert pipeline.get_proximity("ppr") is pipeline.get_proximity("decay")
+    with pytest.raises(KeyError):
+        pipeline.get_proximity("nonexistent")

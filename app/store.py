@@ -3,15 +3,15 @@
 engram's data layer was a flat set of Neo4j/Cypher functions. A `Store` is the
 protocol those callers (ingest, search, the pipeline strategies and the API)
 talk to instead, so the backing store is swappable: the built-in `neo4j` store
-keeps the full graph + vector + GDS personalized-PageRank behaviour, while a
-`pgvector` store offers a lighter PostgreSQL alternative.
+keeps the full graph + vector + community behaviour, `pgvector` offers a lighter
+PostgreSQL alternative, and `engramdb` is the embedded no-external-service
+backend.
 
 A store is selected by `Settings.store_backend` through the `STORES` registry,
 the same pattern the pipeline stages use; third-party backends can register via
-the `engram.plugins` entry-point group. `graph_proximity` is the one optional
-capability — a backend without a graph-activation algorithm (e.g. pgvector)
-returns None and the pipeline transparently falls back to per-hop decay, reusing
-the existing PPR→decay degrade path.
+the `engram.plugins` entry-point group. Optional capabilities (community
+detection, structured-entity ingest) return None / raise NotImplementedError
+and the callers degrade or report them unsupported.
 """
 
 from __future__ import annotations
@@ -195,14 +195,6 @@ class Store(Protocol):
         feedback embeddings / has no matching history."""
         return []
 
-    async def graph_proximity(
-        self, seed_ids: list[str], candidate_ids: list[str], damping: float
-    ) -> dict[str, float] | None:
-        """Graph-activation proximity per candidate (HippoRAG-style), or None
-        when the backend has no such algorithm — the caller then falls back to
-        per-hop decay."""
-        ...
-
     # ── community synthesis (optional capability) ────────────────────────────
     async def detect_communities(
         self, min_size: int
@@ -241,30 +233,48 @@ STORES: Registry[StoreFactory] = Registry("store")
 
 _builtins_loaded = False
 
+# built-in backend name -> the ImportError that kept it from registering, so
+# create_store can tell "driver not installed" apart from a name typo
+_import_failures: dict[str, str] = {}
+
+_BUILTIN_STORE_MODULES = {
+    "neo4j": "store_neo4j",
+    "pgvector": "store_pgvector",
+    "engramdb": "store_engramdb",
+}
+
 
 def _ensure_builtin_stores() -> None:
     """Import the built-in store modules so they register their factories.
 
     Done lazily (and guarded) so importing this module is cheap and so a
-    missing optional dependency — e.g. psycopg for the pgvector backend — never
-    breaks the default Neo4j path.
+    missing optional dependency never blocks the backends that ARE installed:
+    each layer-2 driver (neo4j, psycopg/pgvector, usearch) is an optional
+    extra, and a base-layer-only install must still be able to
+    `create_store(engramdb)` without the neo4j driver present. Failures are
+    remembered, not swallowed: selecting a backend whose import failed raises
+    the real reason instead of "unknown store".
     """
     global _builtins_loaded
     if _builtins_loaded:
         return
-    from . import store_neo4j  # noqa: F401  (registers "neo4j")
-
-    try:
-        from . import store_pgvector  # noqa: F401  (registers "pgvector")
-    except Exception:  # pragma: no cover - pgvector deps are optional
-        pass
-
-    from . import store_engramdb  # noqa: F401  (registers "engramdb", embedded)
-
+    for backend, module in _BUILTIN_STORE_MODULES.items():
+        try:
+            __import__(f"{__package__}.{module}")  # registers its backend name
+        except ImportError as exc:  # driver for that backend not installed
+            _import_failures[backend] = str(exc)
     _builtins_loaded = True
 
 
 def create_store(settings: "Settings") -> Store:
     """Build the store selected by `settings.store_backend`."""
     _ensure_builtin_stores()
-    return STORES.get(settings.store_backend)(settings)
+    backend = settings.store_backend
+    if backend not in STORES and backend in _import_failures:
+        raise ImportError(
+            f"store backend {backend!r} is built-in but failed to import: "
+            f"{_import_failures[backend]}. Install its driver (neo4j: "
+            f"`pip install neo4j`; pgvector: `pip install psycopg[binary] "
+            f"psycopg-pool pgvector`) or select another STORE_BACKEND."
+        )
+    return STORES.get(backend)(settings)

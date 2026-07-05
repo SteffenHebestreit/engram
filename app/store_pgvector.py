@@ -8,11 +8,9 @@ already run Postgres. It keeps engram's retrieval model intact in SQL:
   * NEXT_CHUNK siblings-> chunks in the same document within ±hops of `seq`
   * HAS_KEYWORD siblings-> a `chunk_keywords` join table (shared keyword counts)
 
-What it does NOT have is a graph-activation algorithm: there is no GDS
-personalized PageRank, so `graph_proximity` returns None and the search
-pipeline transparently falls back to per-hop decay — exactly the existing
-"GDS missing" degrade path. Structured-entity ingest (arbitrary typed nodes +
-relations) is Neo4j-only and raises NotImplementedError here.
+Graph proximity is the standard per-hop decay (the only built-in — see
+app/pipeline.py). Structured-entity ingest (arbitrary typed nodes + relations)
+and community synthesis are Neo4j-only and unsupported here.
 
 The dict shapes returned by every read mirror the Neo4j backend, so the
 scoring/pipeline code is identical regardless of backend.
@@ -763,12 +761,6 @@ class PgvectorStore:
                     },
                 )
                 return list(await cur.fetchall())
-
-    async def graph_proximity(
-        self, seed_ids: list[str], candidate_ids: list[str], damping: float
-    ) -> dict[str, float] | None:
-        # no graph-activation algorithm on pgvector: signal "fall back to decay"
-        return None
 
     # ── community synthesis (Neo4j+GDS only) ─────────────────────────────────
     async def detect_communities(

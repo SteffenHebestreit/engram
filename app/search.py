@@ -19,7 +19,7 @@ from .pipeline import get_expander, get_fusion, get_proximity
 from .presets import apply_preset
 from .rerank import get_reranker
 from .routing import get_router
-from .store_common import tenant_scopes
+from .scopes import tenant_scopes
 from .scoring import (
     autocut,
     median_proximity_scores,
@@ -43,15 +43,14 @@ async def search(
 ) -> list[SearchResult]:
     """Search pipeline:
 
-    1. embed the query (short queries: HyDE — blend in the embedding of an
-       LLM-written hypothetical answer), hit all three vector indexes
-       (content/summary/keywords) plus the fulltext index as a lexical
+    1. embed the query (with HyDE opted in, short queries blend in the
+       embedding of an LLM-written hypothetical answer), hit all three vector
+       indexes (content/summary/keywords) plus the fulltext index as a lexical
        fourth channel
     2. DBSF-normalize each channel and fuse as a convex combination, so a
        chunk corroborated by several channels outranks a single-channel hit
     3. expand the top seeds along the directional NEXT_CHUNK chain and via
-       shared keywords; graph proximity comes from personalized PageRank
-       seeded on the direct hits (decay-based fallback when GDS is missing)
+       shared keywords; graph proximity is a per-hop decay from the seeds
     4. score every candidate by proximity to the median of the result set and
        fuse retrieval, median and graph proximity into a total value
     5. pick the rerank shortlist with MMR so near-duplicate neighbours don't
@@ -160,9 +159,8 @@ async def search(
     if scopes is not None:
         siblings = [s for s in siblings if s.get("tenant_id") in scopes]
 
-    # graph proximity per sibling (parallel to `siblings`): personalized
-    # PageRank spreads activation from the seeds and accumulates over multiple
-    # paths; the decay formula is the fallback when GDS is unavailable
+    # graph proximity per sibling (parallel to `siblings`): per-hop decay from
+    # the seeds (the only built-in — see app/pipeline.py PROXIMITIES)
     proximities = await get_proximity(settings.graph_proximity_mode)(
         store, list(seed_scores), siblings, settings
     )
@@ -298,7 +296,7 @@ async def search(
     rerank_fallback = rerank_scores is None
     if rerank_fallback:
         # reranker unavailable or disabled: degrade to the fused score as the
-        # final signal rather than failing the whole search (cf. HyDE and PPR)
+        # final signal rather than failing the whole search (cf. HyDE / sparse)
         log.warning("reranker unavailable or disabled; falling back to fused score")
         rerank_scores = [c["fused_score"] for c in shortlist]
     for cand, score in zip(shortlist, rerank_scores):

@@ -13,7 +13,8 @@ architecture changes**, so the difference is the architecture, not the models.
   Recall / MAP. Retrieval quality.
 - **Multi-hop** ([multihop.py](multihop.py)) — HotpotQA, recall@2/@5 of the
   *linked* supporting passages (HippoRAG's metric). engram runs its full graph
-  pipeline (YAKE keyword graph + GDS PageRank).
+  pipeline (YAKE keyword graph + decay proximity; the historical PPR rows in
+  RESULTS.md predate PPR's removal).
 
 ## The two configs
 
@@ -133,4 +134,4 @@ shows the reranker likely collapses it, and bge-m3 is the cross-domain-robust de
 No generative LLM is available in this environment, so HyDE and **LLM** keyword
 extraction are off — the multi-hop graph is built from **YAKE** statistical
 keywords (LLM/entity extraction would link it more precisely). BEIR docs are
-single-chunk, so sequence/PPR expansion only matters on multi-hop.
+single-chunk, so sequence/graph expansion only matters on multi-hop.

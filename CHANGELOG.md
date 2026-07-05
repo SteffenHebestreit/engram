@@ -5,22 +5,43 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
-### Added
-- **`INVALIDATION_OVERFETCH` — recall guard for supersession-heavy corpora.** The
-  default-valid filter drops chunks of superseded documents *after* the candidate
-  pool is built, so a dense cluster of near-identical superseded versions filling
-  a channel's `TOP_K_PER_INDEX` could starve the still-valid replacement out of
-  the pool entirely (it never got fetched). Set `INVALIDATION_OVERFETCH > 1` to
-  over-fetch each channel by that multiple before the prune (the same pattern as
-  `TENANT_OVERFETCH`), so enough valid candidates survive. Default `1` = off —
-  byte-identical fetch depth, so retrieval/benchmarks are unchanged for the
-  common case and supersession stays opt-in; engages only when the store supports
-  invalidation and the read isn't an `include_invalidated` audit. Per-request
-  tunable. *(Residual: superseded docs can still be picked as graph-expansion
-  seeds before the prune — a minor recall-efficiency effect that never surfaces
-  invalidated content, since the pool filter still removes them.)*
+### Removed
+- **GDS personalized-PageRank proximity (`graph_proximity_mode="ppr"`,
+  `PPR_DAMPING`) is gone.** The project's own benchmarks (HotpotQA saturated +
+  MuSiQue non-saturated, docs/engram-db.md) measured PPR at **zero quality lift
+  over per-hop decay while costing ~65% of store latency at 20k docs** and
+  requiring the GDS plugin — the exact "flags for options that aren't
+  beneficial" the architecture review set out to prune. `decay` is now the only
+  built-in proximity; `GRAPH_PROXIMITY_MODE` remains as the registry seam for
+  custom strategies via `engram.plugins`. The `Store` protocol drops
+  `graph_proximity` (it existed only for PPR); `app/graph_ppr.py` is deleted
+  (the GDS availability probe moved to `graph_community.py`, which still uses
+  it for Leiden). *(Migration: remove `GRAPH_PROXIMITY_MODE=ppr` / `PPR_DAMPING`
+  from your env; behavior equals the long-standing default.)*
 
 ### Changed
+- **Evidence-based defaults — only fine-tuning flags survive.**
+  - `HYDE_ENABLED` now defaults **false** (was true): no benchmark measured HyDE
+    as a lift, every quality head-to-head ran with it off, the related
+    query-expansion probe was a clean wash under the reranker (RESULTS §1g), and
+    default-on forced an LLM endpoint dependency on the minimal setup. Opt back
+    in per deployment (`HYDE_ENABLED=true`) or per request.
+  - `SPARSE_ENABLED` now defaults **true** (was false) as an **auto-engage**:
+    the measured-beneficial learned-sparse signal (+1.1 nDCG@10 / +1.8 R@10 on
+    SciFact at the default rerank depth, neutral-to-slightly-positive on
+    NFCorpus, never a regression — RESULTS §1c; the isolated dense-only probe's
+    +4.0 lives in candidate expansion the shipped re-scoring deliberately does
+    not do) activates as soon as `SPARSE_API_BASE` is configured; with no
+    endpoint the dense pipeline is byte-identical, so the flip is a no-op for
+    existing deployments without a sparse sidecar.
+- **`create_store` no longer requires the Neo4j driver when another backend is
+  selected.** All three built-in store modules now import behind a guard (only
+  `pgvector` was guarded before), so a minimal install can run
+  `STORE_BACKEND=engramdb` without `neo4j`/`psycopg` installed — groundwork for
+  the layered packaging (core / store / interface).
+- `tenant_scopes` moved to the new core-layer `app/scopes.py` (re-exported from
+  `store_common` for backends); the search pipeline no longer imports store-layer
+  code.
 - **`GET /chunks/{id}/context` now honors the default-valid contract.** The
   context endpoint (and the MCP `get_chunk_context` tool that proxies it)
   previously surfaced neighbours even for a document superseded via `/invalidate`
@@ -36,6 +57,36 @@ All notable changes to **engram**. Format loosely follows
   response-level confidence fields). The confidence keys are always present (null
   when the server omits them). A consumer that read the result as a bare list must
   now read `.results`.
+
+### Fixed
+- **The API reported `version="0.5.0"` since the v0.5.0 tag** (visible in
+  `/docs` and `/openapi.json`, and flagged by the StarlingAI integration
+  review). The version now lives once in `app/__init__.__version__`
+  (`0.7.0-dev` between tags) and the FastAPI app reads it.
+
+### Added
+- **`INVALIDATION_OVERFETCH` — recall guard for supersession-heavy corpora.** The
+  default-valid filter drops chunks of superseded documents *after* the candidate
+  pool is built, so a dense cluster of near-identical superseded versions filling
+  a channel's `TOP_K_PER_INDEX` could starve the still-valid replacement out of
+  the pool entirely (it never got fetched). Set `INVALIDATION_OVERFETCH > 1` to
+  over-fetch each channel by that multiple before the prune (the same pattern as
+  `TENANT_OVERFETCH`), so enough valid candidates survive. Default `1` = off —
+  byte-identical fetch depth, so retrieval/benchmarks are unchanged for the
+  common case and supersession stays opt-in; engages only when the store supports
+  invalidation and the read isn't an `include_invalidated` audit. Per-request
+  tunable. *(Residual: superseded docs can still be picked as graph-expansion
+  seeds before the prune — a minor recall-efficiency effect that never surfaces
+  invalidated content, since the pool filter still removes them.)*
+- **Bench tooling** (measure-first probes; none changed the default pipeline):
+  `bench/finetune_reranker.py` + `bench/paired_reranker.py` (B5 per-tenant
+  reranker fine-tune pipeline — in-domain gain not significant + cross-domain
+  regression, so the default reranker is unchanged; RESULTS §1f),
+  `bench/multi_query_probe.py` (B6 multi-query/RAG-Fusion probe — clean wash
+  under the reranker, not integrated; RESULTS §1g), and `bench/rerank_eval.py`
+  (lean reranker isolation that frees the embedder before loading a big
+  reranker, so 4B-class rerankers fit a 16 GB card without thrashing;
+  bench/PENDING.md).
 
 ## [0.6.0] - 2026-07-05
 

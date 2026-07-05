@@ -1,14 +1,13 @@
 """Declarative graph schema profiles.
 
-The graph the PPR projection spans was hard-coded to the document model
-(`Chunk`/`Keyword` nodes over `NEXT_CHUNK`/`HAS_KEYWORD` edges). A `GraphProfile`
-makes that declarative, so a deployment can extend the projected graph with
-domain entity nodes and typed relations (loaded via the structured-entity
-ingest endpoints) and let personalized PageRank spread activation through them
-— without editing the projection Cypher.
+The graph the GDS community projection spans was hard-coded to the document
+model (`Chunk`/`Keyword` nodes over `NEXT_CHUNK`/`HAS_KEYWORD` edges). A
+`GraphProfile` makes that declarative, so a deployment can extend the projected
+graph with domain entity nodes and typed relations (loaded via the
+structured-entity ingest endpoints) — without editing the projection Cypher.
 
-The default profile reproduces the document model exactly, so the projection,
-and therefore the proximity math, is unchanged unless a profile is supplied.
+The default profile reproduces the document model exactly, so the projection
+is unchanged unless a profile is supplied.
 """
 
 from __future__ import annotations

@@ -13,7 +13,8 @@ engram matches the quality of a well-tuned hybrid(dense + BM25) + rerank pipelin
   sign tests). No quality-superiority claims — just verified parity.
 - **Embedded, no server.** The `engramdb` backend runs **in-process**: the fastest
   backend at every scale, with **~32× less vector memory** (b1 quantization) and
-  **~2× faster multi-hop** than Neo4j + PPR — at the same quality.
+  **~2× faster multi-hop** than Neo4j running its former PPR default (since
+  removed for everyone) — at the same quality.
 - **Pluggable store.** Or run the identical pipeline on **Neo4j** (graph + GDS) or
   **PostgreSQL + pgvector** — pick by scale and the infra you already run.
 - **Built for agents.** An **MCP server**, multi-tenant isolation with **swarm
@@ -66,11 +67,11 @@ pgvector).
 
         SEARCH  -  recalling & judging
         ─────────────────────────────────────
- question ─► imagine the ─► 4 librarians ─► fair      ─► ink-drop  ─► crowd
-             answer first    in parallel     grading      ripple       check
-             (HyDE)          (4 channels)    (DBSF +      (PageRank)   (median)
-                                              fusion)        │            │
-                                                             ▼            ▼
+ question ─► 4 librarians ─► fair      ─► neighbour  ─► crowd
+             in parallel     grading      walk           check
+             (4 channels)    (DBSF +      (graph +       (median)
+                              fusion)      decay)           │
+                                              │             ▼
                               diverse shortlist (MMR) ──► expert judge (reranker)
                                                                   │
                                                                   ▼
@@ -123,14 +124,17 @@ When you feed a document in, it isn't just stored, it's *studied*:
 
 Nine steps, each one earning its place.
 
-### 1. Imagine the answer first (HyDE)
+### 1. Imagine the answer first (HyDE — opt-in)
 
 Short questions are terrible search probes: *"alpha decay?"* looks nothing
-like a paragraph that answers it. So for short queries, the LLM first **dreams
-up a plausible answer**, and we search with *that*. It's like a detective
-sketching the suspect before scanning the crowd: you match faces against the
-sketch, not against the word "suspect". (LLM down? We silently fall back to
-the plain question, search never breaks.)
+like a paragraph that answers it. With `HYDE_ENABLED=true`, the LLM first
+**dreams up a plausible answer** for short queries, and we search with *that*.
+It's like a detective sketching the suspect before scanning the crowd. It's
+**off by default**: no benchmark measured it as a lift (query expansion washes
+out under the terminal reranker — RESULTS §1g), it costs an LLM round trip,
+and keeping it off means the default setup needs no chat LLM at all. (Enabled
+with the LLM down? We silently fall back to the plain question, search never
+breaks.)
 
 ### 2. Four librarians search in parallel
 
@@ -201,25 +205,18 @@ follow keyword threads to related chunks in other documents.
 > goes from a fragile tuning problem to a robustness property — and
 > `GET /chunks/{id}/context` lets the agent widen the window on demand.
 
-### 6. The ink-drop test (Personalized PageRank)
+### 6. How far did we wander? (graph proximity)
 
-How relevant is a neighbour, really? We drop **ink** on the seed chunks and
-let it flow along the graph's edges (Personalized PageRank, the algorithm
-behind Google's original ranking, here in its HippoRAG flavour). A chunk fed
-by *multiple seeds* over *multiple paths* soaks up more ink than a dead end
-three hops from a single seed:
-
-```
-     seed ●━━► ◔ ━━► ○                ink spreads and ACCUMULATES:
-           ┗━━ ◆ ━━━┓
-     seed ●━━━━━━━━► ◕  ◄── drinks from 3 paths → high proximity
-           ┗━━━━━━━━━┛
-```
-
-Every result carries this **graph proximity** value (1.0 = direct hit, lower
-= further away): a built-in "how many edges away is this?" indicator, earned
-through actual graph flow instead of a fixed table. No GDS plugin? The system
-automatically falls back to a clean per-hop decay. Nothing breaks.
+How relevant is a neighbour, really? Every expanded sibling carries a
+**graph proximity** value (1.0 = direct hit, lower = further away): sequence
+neighbours fade per hop (`0.7^distance` by default), keyword siblings start
+from a base plus a per-shared-keyword bonus. Simple, transparent, and — this
+is the measured part — **as good as it gets**: we benchmarked the fancy
+alternative (Personalized PageRank activation spreading over the graph, GDS
+plugin and all) on saturated *and* non-saturated multi-hop sets, and it added
+**zero quality over this decay table while eating ~65% of store latency at
+20k documents**. So PPR was removed, and the honest fixed table stayed
+(see [docs/engram-db.md](docs/engram-db.md) for the full measurement).
 
 ### 7. The crowd check (median proximity)
 
@@ -257,9 +254,10 @@ hands you the pages before and after it. The graph already knows the way.
 
 ## Quickstart
 
-**You need:** Docker (that's it), plus three OpenAI-compatible endpoints on
-your network (embeddings, chat LLM, reranker, e.g. TEI / Infinity / vLLM /
-Ollama).
+**You need:** Docker (that's it), plus two OpenAI-compatible endpoints on
+your network (embeddings + reranker, e.g. TEI / Infinity / vLLM / Ollama). A
+chat LLM is only needed for the opt-in extras (HyDE, LLM metadata extraction,
+Contextual Retrieval, community reports).
 
 ```bash
 # 1. configuration
@@ -269,8 +267,8 @@ cp .env.example .env          # fill in your endpoint URLs
 docker compose up -d --build
 ```
 
-Prefer Postgres? Run the pgvector backend instead (graph-lite: no GDS
-PageRank, proximity falls back to decay):
+Prefer Postgres? Run the pgvector backend instead (graph-lite: sequence and
+keyword siblings via SQL, no community layer or entity graph):
 
 ```bash
 docker compose --profile pgvector up -d postgres
@@ -343,6 +341,8 @@ document's current `sources`.
 | `GET /communities` | the detected themes with their reports and keywords |
 | `POST /communities/search` | rank the themes against a question (global search) |
 | `GET /chunks/{id}/context?before=2&after=2` | the surrounding pages of any chunk |
+| `POST /feedback` | record which chunks an agent actually used (feeds the opt-in memory boost) |
+| `POST /eval` | judge-free retrieval eval of your own golden set against the live store |
 | `GET /health` | is everything alive? |
 
 `POST /search` also accepts a `tuning` object to override search-shaping
@@ -484,13 +484,13 @@ Everything is a `.env` variable, with sane defaults and zero code changes:
 | `RETRIEVAL_WEIGHT` / `MEDIAN_WEIGHT` / `GRAPH_PROXIMITY_WEIGHT` | 0.55 / 0.30 / 0.15 | the total-score recipe |
 | `CONTENT/SUMMARY/KEYWORDS/FULLTEXT_CHANNEL_WEIGHT` | 1.0 / 0.9 / 0.8 / 0.7 | how loud each librarian speaks |
 | `SEQUENCE_MAX_HOPS` | 3 | how many pages before/after to consider |
-| `GRAPH_PROXIMITY_MODE` | `decay` | `decay` = fixed per-hop fade (default), `ppr` = ink-drop (opt-in; adds cost, no measured quality gain) |
+| `GRAPH_PROXIMITY_MODE` | `decay` | graph-proximity strategy (`decay` per-hop fade is the only built-in; seam for custom plugins) |
 | `SEQUENCE_PROXIMITY_DECAY` | 0.7 | per-hop fade in `decay` mode |
 | `MMR_LAMBDA` | 0.7 | relevance vs. diversity on the shortlist |
 | `AUTOCUT_MIN_GAP` / `AUTOCUT_MIN_KEEP` | 0.25 / 3 | how steep a cliff cuts, floor of kept results |
-| `HYDE_ENABLED` / `HYDE_MAX_QUERY_WORDS` | true / 8 | when to imagine the answer first |
+| `HYDE_ENABLED` / `HYDE_MAX_QUERY_WORDS` | false / 8 | opt-in: imagine the answer first for short queries (adds an LLM hop; unmeasured benefit) |
 | `QUERY_INSTRUCTION` / `PASSAGE_INSTRUCTION` | "" / "" | task prefixes for instruction-tuned embedders (E5/GTE/Qwen3); empty = BGE-M3 default |
-| `SPARSE_ENABLED` / `SPARSE_WEIGHT` | false / 0.2 | BGE-M3 learned-sparse exact-term re-scoring (see below) |
+| `SPARSE_ENABLED` / `SPARSE_WEIGHT` | true / 0.2 | BGE-M3 learned-sparse exact-term re-scoring; engages only when `SPARSE_API_BASE` is set (see below) |
 | `DEDUP_ENABLED` / `DEDUP_COSINE_THRESHOLD` | false / 0.95 | memory write-path: link + collapse near-duplicate chunks, contradiction-guarded (see below) |
 | `INCLUDE_INVALIDATED` | false | audit reads: surface documents marked superseded via `/invalidate` (tunable per request) |
 | `TENANT_OVERFETCH` | 8 | index over-fetch multiple for tenant/scope-filtered reads (ANN returns top-k before the filter) |
@@ -519,10 +519,10 @@ a default that reproduces the pipeline above, so nothing moves until you opt in.
 | **Channels** | drop/add/re-weight embedded views (e.g. a "title" channel) | `VECTOR_CHANNELS` JSON, or a custom `CHANNEL_SOURCES` entry |
 | **Fusion** | RRF, weighted-max, learned combination | register on `FUSIONS`, set `FUSION_STRATEGY` |
 | **Expander** | typed-relation / entity-centric graph walks | register on `EXPANDERS`, set `EXPANDER_STRATEGY` |
-| **Proximity** | `ppr` / `decay` (built in) or your own | register on `PROXIMITIES`, set `GRAPH_PROXIMITY_MODE` |
+| **Proximity** | `decay` (built in) or your own | register on `PROXIMITIES`, set `GRAPH_PROXIMITY_MODE` |
 | **Router** | auto-pick a preset per query (`heuristic` built in), or off | register on `ROUTERS`, set `ROUTER_STRATEGY` |
 | **Reranker** | a different cross-encoder/provider, the cheap `colbert` late-interaction option, or off | register on `RERANKERS`, set `RERANKER_STRATEGY` / `RERANKER_ENABLED` |
-| **Graph profile** | project domain entity nodes/relations into PageRank | `GRAPH_PROFILE` JSON |
+| **Graph profile** | project domain entity nodes/relations into the community-detection graph | `GRAPH_PROFILE` JSON |
 | **Store backend** | Neo4j (default), PostgreSQL + pgvector, or the embedded **engramdb** (in-process, fastest, b1 32× memory) | register on `STORES`, set `STORE_BACKEND` |
 
 Two capabilities make *special graphs* (not just documents) first-class:
@@ -531,7 +531,7 @@ Two capabilities make *special graphs* (not just documents) first-class:
   load typed domain nodes and relations (with label/type sanitization) directly
   into the same Neo4j store, no chunk→LLM→embed detour. Link them to chunks
   (e.g. `(:Chunk)-[:ABOUT]->(:Entity)`) and declare those labels/relations in a
-  `GRAPH_PROFILE` so Personalized PageRank spreads activation through them.
+  `GRAPH_PROFILE` so community detection clusters through them.
 - **Per-request tuning**: the `tuning` object on `/search` (see above) overlays
   search-shaping settings per call.
 
@@ -553,7 +553,7 @@ docker compose run --rm tests
 This builds the test image, starts Neo4j and Postgres if they aren't already
 running, and runs the whole suite. Unit tests cover chunking, all scoring math
 (DBSF, MMR, autocut, median-proximity), LLM-output parsing, the store seam and
-the full search pipeline with mocked services, including PPR-vs-decay proximity,
+the full search pipeline with mocked services, including decay proximity,
 HyDE blending and autocut behaviour. Two integration tests run ingest + search
 against the live Neo4j and the live pgvector store, each skipping itself
 automatically when its database is down. Pass pytest args as usual:
@@ -567,8 +567,9 @@ performance.** On the production stack (**BGE-M3** + **bge-reranker-v2-m3**, RTX
 baseline *and* the Neo4j backend — bootstrap CIs + paired sign tests, the
 difference is within noise. It beats naive single-vector RAG and BM25 clearly. The
 **win is performance**: the embedded `engramdb` backend delivers that same quality
-as the fastest backend at every scale, **~2× faster multi-hop** than Neo4j+PPR, at
-**~32× less vector memory** (b1) — in a single in-process library, no server.
+as the fastest backend at every scale, **~2× faster multi-hop** than Neo4j running
+its former PPR default (since removed project-wide), at **~32× less vector
+memory** (b1) — in a single in-process library, no server.
 
 Methodology: same datasets / embedder / reranker / metrics across every system, so
 the comparison isolates the pipeline, not the models. Full study + every table:
@@ -621,11 +622,12 @@ pts** Recall@5/@10 over dense+rerank, +11 pts over naive dense). But with the
 **production stack** (BGE-M3 + bge-reranker-v2-m3, n=500) the strong embedder
 *already* retrieves the linked passages (dense+rerank Recall@5 = 0.937), so
 engram's graph is **statistically tied** with dense+rerank *and* a hybrid+rerank
-control (ΔRecall@5 ≈ 0, paired sign-p > 0.4) — even with PPR on. It never costs
-you, and it helps exactly when the embedder is weak. Notably, the embedded
-**engramdb** backend (decay, *no* PPR) **matches neo4j's PPR** here (Recall@5
-0.937 vs 0.936) at ~2× the speed — so dropping PageRank for per-hop decay loses
-nothing on multi-hop. *(Takeaway: engram's value is robustness + the operational
+control (ΔRecall@5 ≈ 0, paired sign-p > 0.4) — even with PPR on (measured before
+its removal). It never costs you, and it helps exactly when the embedder is
+weak. Notably, the embedded **engramdb** backend (decay) **matched neo4j's
+then-default PPR** here (Recall@5 0.937 vs 0.936) at ~2× the speed — the
+measurement that justified removing PageRank in favour of per-hop decay
+project-wide: it loses nothing on multi-hop. *(Takeaway: engram's value is robustness + the operational
 layer — memory write-path, multi-tenancy, recency, the agent-facing retrieval API
 — not a single-number nDCG/recall win over a well-tuned hybrid+rerank on public
 benchmarks with SOTA models.)*
@@ -644,13 +646,13 @@ docker compose -f bench/docker-compose.yml -f bench/docker-compose.gpu.yml run -
   store: no second database to sync, no drift between "what's related" and
   "what's similar". When you'd rather consolidate on Postgres, a `pgvector`
   backend slots in behind the same `Store` seam (graph-lite: vector + fulltext +
-  sequence/keyword siblings, proximity via decay instead of GDS PageRank).
+  sequence/keyword siblings; no community layer or entity graph).
 - **Bring your own models *and* store.** Embeddings, LLM and reranker are plain
   OpenAI-compatible HTTP endpoints; the backing store is `STORE_BACKEND`
   (`neo4j`, `pgvector`, or the embedded `engramdb` — no server). Local, on-prem,
   cloud: your call.
-- **Degrade, never break.** LLM down? HyDE skips itself. GDS plugin missing (or
-  pgvector backend)? Proximity falls back to decay. Reranker down? Results fall
+- **Degrade, never break.** LLM down? HyDE (when enabled) skips itself. Sparse
+  endpoint missing? The dense pipeline is untouched. Reranker down? Results fall
   back to the fused score. Embedding endpoint down? Search degrades to
   fulltext-only (BM25) on the stored embeddings. The store is the only true hard
   dependency in search.
