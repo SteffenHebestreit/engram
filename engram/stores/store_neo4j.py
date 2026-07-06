@@ -84,15 +84,29 @@ class Neo4jStore:
         embedding: list[float],
         k: int,
         tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
+        # kwarg only when active — unscoped delegation stays byte-identical for
+        # existing monkeypatch seams / older graph fakes (same rule as core/search)
+        doc_kw: dict = {"doc_ids": doc_ids} if doc_ids is not None else {}
         return await graph.vector_search(
-            self._driver, channel.index, embedding, k, tenant_id
+            self._driver, channel.index, embedding, k, tenant_id, **doc_kw
         )
 
     async def fulltext_search(
-        self, query: str, k: int, tenant_id: str | list[str] | None = None
+        self,
+        query: str,
+        k: int,
+        tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        return await graph.fulltext_search(self._driver, query, k, tenant_id)
+        doc_kw: dict = {"doc_ids": doc_ids} if doc_ids is not None else {}
+        return await graph.fulltext_search(
+            self._driver, query, k, tenant_id, **doc_kw
+        )
+
+    async def source_document_ids(self, sources: list[str]) -> list[str]:
+        return await graph.source_document_ids(self._driver, sources)
 
     async def fetch_siblings(
         self, seed_ids: list[str], keyword_sibling_limit: int, sequence_max_hops: int
@@ -154,6 +168,7 @@ class Neo4jStore:
         min_sim: float,
         max_neighbors: int,
         tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict]:
         return []  # agent-memory boost not implemented for the Neo4j backend yet
 

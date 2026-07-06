@@ -196,6 +196,7 @@ async def search_endpoint(req: SearchRequest):
             req.top_k,
             req.tuning,
             req.tenant_id,
+            req.sources,
         )
     except ValueError as exc:
         # e.g. a non-tunable field in req.tuning

@@ -29,6 +29,7 @@ async def proxy_search(
     top_k: int = 8,
     preset: str | None = None,
     tenant_id: str | list[str] | None = None,
+    sources: str | list[str] | None = None,
 ) -> dict:
     body: dict = {"query": query}
     if top_k:
@@ -37,6 +38,8 @@ async def proxy_search(
         body["tuning"] = {"preset": preset}
     if tenant_id:
         body["tenant_id"] = tenant_id
+    if sources:
+        body["sources"] = sources
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         resp = await client.post(f"{ENGRAM_API_BASE}/search", json=body)
         resp.raise_for_status()
@@ -114,6 +117,7 @@ def build_server():
         top_k: int = 8,
         preset: str | None = None,
         tenant_id: str | list[str] | None = None,
+        sources: str | list[str] | None = None,
     ) -> dict:
         """Search the document knowledge base for passages relevant to a query.
 
@@ -133,9 +137,12 @@ def build_server():
         "max_quality". `tenant_id` scopes the search: one tenant's documents, or a
         LIST of scopes readable together — e.g. an agent's private scope plus its
         swarm's shared scope, ["swarm1:alice", "swarm1:shared"] (omit for an
-        unscoped knowledge base).
+        unscoped knowledge base). `sources` restricts instead by the documents'
+        reference-counted source tokens (one token or a list, e.g.
+        ["session:abc", "user:alice"]) — the document-level scope filter for a
+        shared corpus; composes with tenant_id (AND).
         """
-        return await proxy_search(query, top_k, preset, tenant_id)
+        return await proxy_search(query, top_k, preset, tenant_id, sources)
 
     @server.tool()
     async def get_chunk_context(chunk_id: str, before: int = 2, after: int = 2) -> list[dict]:

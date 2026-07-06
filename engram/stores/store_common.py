@@ -139,19 +139,23 @@ def removal_deleted(deleted_chunks: int | None) -> dict[str, Any]:
 
 
 
+def scoped_fetch_k(k: int, scoped: bool, overfetch: int, cap: int | None = None) -> int:
+    """How many candidates to pull from an index before a scope filter.
+
+    Vector/fulltext indexes return their top-k BEFORE the scope predicate
+    (tenant and/or document-set `doc_ids`), so a filtered query over-fetches
+    `overfetch * k` and keeps the caller's k. Unfiltered queries fetch exactly
+    k. The `max(1, overfetch)` clamp keeps a misconfigured 0 from zeroing the
+    fetch; `cap` bounds engine-specific limits (e.g. pgvector's ef_search
+    ceiling, engramdb's corpus size).
+    """
+    fetch = max(k, k * max(1, overfetch)) if scoped else k
+    return min(fetch, cap) if cap is not None else fetch
+
+
 def tenant_fetch_k(
     k: int, tenant_id: str | list[str] | None, overfetch: int, cap: int | None = None
 ) -> int:
-    """How many candidates to pull from an index before the tenant filter.
-
-    Vector/fulltext indexes return their top-k BEFORE the tenant predicate, so a
-    filtered query over-fetches `overfetch * k` and keeps the tenant's k.
-    Untenanted queries fetch exactly k. The `max(1, overfetch)` clamp keeps a
-    misconfigured 0 from zeroing the fetch; `cap` bounds engine-specific limits
-    (e.g. pgvector's ef_search ceiling, engramdb's corpus size).
-    """
-    if tenant_id is None:
-        fetch = k
-    else:
-        fetch = max(k, k * max(1, overfetch))
-    return min(fetch, cap) if cap is not None else fetch
+    """Back-compat wrapper over scoped_fetch_k (the tenant filter is one of the
+    scope predicates; the `doc_ids` document-set filter over-fetches the same way)."""
+    return scoped_fetch_k(k, tenant_id is not None, overfetch, cap)

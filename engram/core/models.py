@@ -39,6 +39,12 @@ class SearchRequest(BaseModel):
     # with (0% cross-scope leakage); which scopes a caller may read is the
     # caller/orchestrator's decision. None = unscoped search.
     tenant_id: str | list[str] | None = None
+    # restrict the search to documents whose reference-counted `sources` array
+    # intersects this set (one source or a list) — the DOCUMENT-level sibling of
+    # tenant_id, for callers that scope a shared corpus by source tokens (e.g.
+    # ["session:abc", "user:alice"]) instead of stamping tenants at ingest.
+    # Composes with tenant_id (AND). None = no source filter.
+    sources: str | list[str] | None = None
 
 
 class SearchResult(BaseModel):

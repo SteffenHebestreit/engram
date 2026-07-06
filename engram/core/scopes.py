@@ -27,3 +27,22 @@ def tenant_scopes(tenant_id: str | list[str] | None) -> list[str] | None:
     if isinstance(tenant_id, str):
         return [tenant_id]
     return list(tenant_id) or None
+
+
+def source_scopes(sources: str | list[str] | None) -> list[str] | None:
+    """Normalize a read-side source scope-set (None = no source filter).
+
+    Unlike `tenant_id` (a single per-chunk stamp), `sources` filters at the
+    DOCUMENT level against the multi-valued, reference-counted `sources` array:
+    a document is readable when its sources intersect the requested set. The
+    pipeline resolves the set to document ids once per query
+    (Store.source_document_ids) and passes them into reads as `doc_ids` — the
+    same plain membership test as the tenant filter, document-shaped, so the
+    two compose (AND) without touching the write path. A bare string is one
+    source; an empty list normalizes to None (no filter).
+    """
+    if sources is None:
+        return None
+    if isinstance(sources, str):
+        return [sources]
+    return list(sources) or None

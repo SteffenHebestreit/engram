@@ -3,6 +3,32 @@
 All notable changes to **engram**. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are tagged in git.
 
+## [Unreleased]
+
+### Added
+- **Read-side `sources` scope filter (document-level scope-sets).**
+  `SearchRequest`/`POST /search` and the MCP `search` tool accept
+  `sources: str | list[str] | None` — restrict a search to documents whose
+  reference-counted `sources` array intersects the set (e.g.
+  `["session:abc", "user:alice"]`). The DOCUMENT-level sibling of tenant
+  scope-sets, for callers that share one content-addressed corpus across
+  source tokens instead of stamping tenants at ingest (tenant ids namespace
+  document ids, which would fork shared documents per scope). Composes with
+  `tenant_id` (AND). Resolved once per query to a document-id set
+  (`Store.source_document_ids`) and applied by every chunk-surfacing read —
+  dense channels, fulltext, the graph-sibling gate, and memory-boost
+  candidates — with the same over-fetch treatment as the tenant filter
+  (`store_common.scoped_fetch_k`; `tenant_fetch_k` stays as a wrapper). No
+  matching documents = an empty result, never a fall-back to an unscoped
+  read; `[]` normalizes to no filter (mirrors `tenant_scopes`). Write paths,
+  ingest dedup (`nearest_chunks`) and reference counting are untouched —
+  cross-scope content dedup stays deliberate. Store reads take the filter as
+  an optional `doc_ids` kwarg passed ONLY when active, so pre-`sources`
+  Store implementations keep working unscoped and fail loudly (TypeError)
+  when a sources-scoped search actually needs them. In-process 0-leak matrix
+  in `tests/test_sources_filter.py` (resolver, per-read filters, `[]`
+  match-nothing, sibling gate, tenant AND-composition, fail-closed empty).
+
 ## [0.8.0] - 2026-07-06
 
 The name-complete release: the Python package is `engram` (matching the

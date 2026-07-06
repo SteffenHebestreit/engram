@@ -46,9 +46,9 @@ from .store_common import (
     removal_deleted,
     removal_kept,
     reuse_chunk_record,
+    scoped_fetch_k,
     should_delete_document,
     source_removal_outcome,
-    tenant_fetch_k,
     tenant_scopes,
 )
 
@@ -192,19 +192,23 @@ class EngramDBStore:
         usearch ANN **index** (sub-linear search; the production path) or, when
         usearch is absent, an L2-normalized (N × dim) **matrix** for an exact
         matmul. Rebuilt lazily when chunks change."""
-        by_prop: dict[str, list[tuple[str, Any, Any]]] = {}
+        by_prop: dict[str, list[tuple[str, Any, Any, str]]] = {}
         for rec in self._chunks.values():
             for prop, vec in rec["embeddings"].items():
-                by_prop.setdefault(prop, []).append((rec["id"], vec, rec.get("tenant_id")))
+                by_prop.setdefault(prop, []).append(
+                    (rec["id"], vec, rec.get("tenant_id"), rec["doc_id"])
+                )
         cache: dict[str, dict[str, Any]] = {}
         for prop, rows in by_prop.items():
-            mat = np.asarray([v for _, v, _ in rows], dtype=np.float32)
+            mat = np.asarray([v for _, v, _, _ in rows], dtype=np.float32)
             norms = np.linalg.norm(mat, axis=1, keepdims=True)
             norms[norms == 0] = 1.0
             mat = mat / norms
             entry: dict[str, Any] = {
-                "ids": [cid for cid, _, _ in rows],
-                "tenants": np.asarray([t for _, _, t in rows], dtype=object),
+                "ids": [cid for cid, _, _, _ in rows],
+                "tenants": np.asarray([t for _, _, t, _ in rows], dtype=object),
+                # parallel doc ids for the document-level `doc_ids` scope filter
+                "docs": np.asarray([d for _, _, _, d in rows], dtype=object),
             }
             if self._quant == "b1":
                 # binary quantization (1 bit/dim → the cache holds vectors 32×
@@ -234,18 +238,21 @@ class EngramDBStore:
     def _cosine_topk(
         self, prop: str, embedding: list[float], k: int,
         tenant_id: str | list[str] | None,
+        doc_ids: list[str] | None = None,
     ) -> list[tuple[str, float]]:
         """Top-k (chunk_id, cosine) for one channel — ANN index when available,
-        exact matmul otherwise. Scope filtering (one tenant or a scope set)
-        over-fetches the index then keeps the caller's k (same trick as the
-        per-tenant ef_search bump elsewhere)."""
+        exact matmul otherwise. Scope filtering (tenant scopes and/or a
+        document-id set) over-fetches the index then keeps the caller's k (same
+        trick as the per-tenant ef_search bump elsewhere)."""
         if self._vec_dirty:
             self._rebuild_vectors()
         entry = self._vec_cache.get(prop)
         if not entry or not entry["ids"] or k <= 0:
             return []
         scopes = tenant_scopes(tenant_id)
-        ids, tenants = entry["ids"], entry["tenants"]
+        allowed = list(doc_ids) if doc_ids is not None else None
+        allowed_set = set(allowed) if allowed is not None else None
+        ids, tenants, docs = entry["ids"], entry["tenants"], entry["docs"]
         q = np.asarray(embedding, dtype=np.float32)
         q = q / (float(np.linalg.norm(q)) or 1.0)
         n = len(ids)
@@ -256,6 +263,8 @@ class EngramDBStore:
             ham = _POPCOUNT[np.bitwise_xor(codes, qbits)].sum(axis=1, dtype=np.int32)
             if scopes is not None:
                 ham[~np.isin(tenants, scopes)] = np.iinfo(np.int32).max  # drop
+            if allowed is not None:
+                ham[~np.isin(docs, allowed)] = np.iinfo(np.int32).max  # drop
             shortlist = min(n, k * _B1_RESCORE_MULT)
             cand = (
                 np.argpartition(ham, shortlist - 1)[:shortlist]
@@ -276,19 +285,25 @@ class EngramDBStore:
                 i = int(cand[si])
                 if scopes is not None and tenants[i] not in scopes:
                     continue
+                if allowed_set is not None and docs[i] not in allowed_set:
+                    continue
                 out.append((ids[i], float(cscore[si])))
                 if len(out) >= k:
                     break
             return out
 
         if "index" in entry:
-            # honor TENANT_OVERFETCH like the other backends (was a hardcoded k*8)
-            count = tenant_fetch_k(k, scopes, self._tenant_overfetch, cap=n)
+            # honor TENANT_OVERFETCH like the other backends (was a hardcoded k*8);
+            # a doc_ids filter over-fetches the same way (post-index predicate)
+            scoped = scopes is not None or allowed is not None
+            count = scoped_fetch_k(k, scoped, self._tenant_overfetch, cap=n)
             m = entry["index"].search(q, count)
             out = []
             for key, dist in zip(np.atleast_1d(m.keys), np.atleast_1d(m.distances), strict=False):
                 i = int(key)
                 if scopes is not None and tenants[i] not in scopes:
+                    continue
+                if allowed_set is not None and docs[i] not in allowed_set:
                     continue
                 out.append((ids[i], 1.0 - float(dist)))  # cos: sim = 1 - distance
                 if len(out) >= k:
@@ -298,6 +313,8 @@ class EngramDBStore:
         scores = entry["mat"] @ q  # exact cosine (rows already normalized)
         if scopes is not None:
             scores = np.where(np.isin(tenants, scopes), scores, -np.inf)
+        if allowed is not None:
+            scores = np.where(np.isin(docs, allowed), scores, -np.inf)
         kk = min(k, n)
         idx = np.argpartition(-scores, kk - 1)[:kk] if kk < n else np.arange(n)
         idx = idx[np.argsort(-scores[idx])]
@@ -432,6 +449,20 @@ class EngramDBStore:
         scopes = tenant_scopes(tenant_id)
         return scopes is None or rec.get("tenant_id") in scopes
 
+    @staticmethod
+    def _doc_ok(rec: dict[str, Any], allowed: set[str] | None) -> bool:
+        """Document-level scope filter (the resolved `doc_ids` form of a
+        `sources` read) — None = no filter."""
+        return allowed is None or rec.get("doc_id") in allowed
+
+    async def source_document_ids(self, sources: list[str]) -> list[str]:
+        requested = set(sources)
+        return [
+            doc_id
+            for doc_id, doc in self._docs.items()
+            if requested.intersection(doc.get("sources") or [])
+        ]
+
     def _hit(self, rec: dict[str, Any], score: float) -> dict[str, Any]:
         return {
             "id": rec["id"], "doc_id": rec["doc_id"], "text": rec["text"],
@@ -443,11 +474,12 @@ class EngramDBStore:
     async def vector_search(
         self, channel: VectorChannel, embedding: list[float], k: int,
         tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         return [
             self._hit(self._chunks[cid], score)
             for cid, score in self._cosine_topk(
-                channel.embedding_prop, embedding, k, tenant_id
+                channel.embedding_prop, embedding, k, tenant_id, doc_ids
             )
         ]
 
@@ -470,14 +502,18 @@ class EngramDBStore:
         return scores
 
     async def fulltext_search(
-        self, query: str, k: int, tenant_id: str | list[str] | None = None
+        self, query: str, k: int, tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         scores = self._bm25(query, tenant_id)
         ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
+        allowed = set(doc_ids) if doc_ids is not None else None
         out = []
         for cid, s in ranked:
             rec = self._chunks.get(cid)
             if rec is None or not self._tenant_ok(rec, tenant_id):
+                continue
+            if not self._doc_ok(rec, allowed):
                 continue
             out.append(self._hit(rec, s))
             if len(out) >= k:
@@ -635,6 +671,7 @@ class EngramDBStore:
         min_sim: float,
         max_neighbors: int,
         tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Agent-memory recall: chunk hits that were *used* for past queries similar
         to this one, each scored by the best query-query cosine (`memory_score`).
@@ -644,6 +681,7 @@ class EngramDBStore:
         fb = [f for f in self._feedback if "q_emb" in f]
         if not fb:
             return []
+        allowed = set(doc_ids) if doc_ids is not None else None
         q = np.asarray(query_embedding, dtype=np.float32)
         q = q / (float(np.linalg.norm(q)) or 1.0)
         sims = np.stack([f["q_emb"] for f in fb]) @ q  # cosine (rows normalized)
@@ -655,6 +693,8 @@ class EngramDBStore:
             for cid in fb[int(i)]["chunk_ids"]:
                 rec = self._chunks.get(cid)
                 if rec is None or not self._tenant_ok(rec, tenant_id):
+                    continue
+                if not self._doc_ok(rec, allowed):
                     continue
                 if s > scored.get(cid, 0.0):
                     scored[cid] = s

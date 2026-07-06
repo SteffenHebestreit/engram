@@ -19,7 +19,7 @@ from .pipeline import get_expander, get_fusion, get_proximity
 from .presets import apply_preset
 from .rerank import get_reranker
 from .routing import get_router
-from .scopes import tenant_scopes
+from .scopes import source_scopes, tenant_scopes
 from .scoring import (
     autocut,
     median_proximity_scores,
@@ -40,6 +40,7 @@ async def search(
     top_k: int | None = None,
     tuning: dict | None = None,
     tenant_id: str | list[str] | None = None,
+    sources: str | list[str] | None = None,
 ) -> list[SearchResult]:
     """Search pipeline:
 
@@ -64,6 +65,14 @@ async def search(
     equality-class check as single-tenant reads), and the graph siblings (which
     can reach another scope's chunk via a shared keyword) are filtered here before
     they enter the pool. `None` = unscoped search.
+
+    With `sources` — one source token or a set (e.g. `["session:abc", "user:alice"]`)
+    — the search is restricted to documents whose reference-counted `sources`
+    array intersects the set: the DOCUMENT-level scope filter for callers that
+    share one corpus across source tokens instead of stamping tenants at ingest.
+    Resolved once to a document-id set (Store.source_document_ids), applied by
+    every chunk-surfacing read and the sibling gate, and composed with the
+    tenant filter (AND). No matching documents = no results (fail-closed).
     """
     started = time.perf_counter()
     base = get_settings()
@@ -97,11 +106,28 @@ async def search(
     if default_valid_filter and settings.invalidation_overfetch > 1:
         per_index *= settings.invalidation_overfetch
 
+    # document-level source scope-set: resolve the sources to a document-id set
+    # ONCE, then every chunk-surfacing read applies a plain id-membership filter
+    # (same shape as the tenant filter, so they compose). No matching documents
+    # means nothing is readable — return empty rather than fall back to an
+    # unscoped read (fail-closed).
+    src = source_scopes(sources)
+    doc_ids: list[str] | None = None
+    if src is not None:
+        doc_ids = await store.source_document_ids(src)
+        if not doc_ids:
+            return []
+    allowed_docs = set(doc_ids) if doc_ids is not None else None
+    # pass the filter only when active: unfiltered reads stay byte-identical for
+    # pre-sources Store implementations, and a sources-scoped search against one
+    # fails loudly (TypeError) instead of silently returning unscoped results
+    doc_kw: dict = {"doc_ids": doc_ids} if doc_ids is not None else {}
+
     # the lexical channel only needs the raw query text, so it runs while the
     # query embedding is computed — which can take a while when HyDE adds an
     # LLM round trip
     fulltext_task = asyncio.create_task(
-        store.fulltext_search(query, per_index, tenant_id)
+        store.fulltext_search(query, per_index, tenant_id, **doc_kw)
     )
     try:
         query_emb = await _query_embedding(http, query, settings)
@@ -121,7 +147,7 @@ async def search(
     channels = resolve_vector_channels(settings) if query_emb is not None else []
     *channel_hits, fulltext_hits = await asyncio.gather(
         *(
-            store.vector_search(ch, query_emb, per_index, tenant_id)
+            store.vector_search(ch, query_emb, per_index, tenant_id, **doc_kw)
             for ch in channels
         ),
         fulltext_task,
@@ -158,6 +184,10 @@ async def search(
     scopes = tenant_scopes(tenant_id)
     if scopes is not None:
         siblings = [s for s in siblings if s.get("tenant_id") in scopes]
+    # same final gate for the document-level source filter: a sibling reached
+    # via a shared keyword may belong to an out-of-scope document
+    if allowed_docs is not None:
+        siblings = [s for s in siblings if s.get("doc_id") in allowed_docs]
 
     # graph proximity per sibling (parallel to `siblings`): per-hop decay from
     # the seeds (the only built-in — see engram/core/pipeline.py PROXIMITIES)
@@ -256,6 +286,7 @@ async def search(
             settings.memory_boost_min_sim,
             settings.memory_boost_max_neighbors,
             tenant_id,
+            **doc_kw,
         )
         in_shortlist = {c["id"] for c in shortlist}
         # memory hits bypass the pool, so apply the same default-valid gate here

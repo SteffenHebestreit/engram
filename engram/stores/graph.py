@@ -34,6 +34,7 @@ from .store_common import (
     reuse_chunk_record,
     sanitize_fulltext_query,
     sanitize_identifier,
+    scoped_fetch_k,
     should_delete_document,
     tenant_fetch_k,
     tenant_scopes,
@@ -238,20 +239,25 @@ async def vector_search(
     embedding: list[float],
     k: int,
     tenant_id: str | list[str] | None = None,
+    doc_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Query one vector index; returns chunk fields plus the index score [0, 1].
 
-    With `tenant_id` (one scope or a scope set — see store_common.tenant_scopes),
-    restricts to those scopes — the ANN returns its top-k before the filter, so
-    over-fetch `tenant_overfetch * k` then keep the caller's k."""
+    With `tenant_id` (one scope or a scope set — see store_common.tenant_scopes)
+    and/or `doc_ids` (the resolved document-level `sources` filter), restricts to
+    those scopes — the ANN returns its top-k before the filter, so over-fetch
+    `tenant_overfetch * k` then keep the caller's k."""
     scopes = tenant_scopes(tenant_id)
-    fetch_k = tenant_fetch_k(k, scopes, get_settings().tenant_overfetch)
+    fetch_k = scoped_fetch_k(
+        k, scopes is not None or doc_ids is not None, get_settings().tenant_overfetch
+    )
     async with driver.session() as session:
         result = await session.run(
             """
             CALL db.index.vector.queryNodes($index_name, $fetch_k, $embedding)
             YIELD node, score
-            WHERE $tenants IS NULL OR node.tenant_id IN $tenants
+            WHERE ($tenants IS NULL OR node.tenant_id IN $tenants)
+              AND ($docIds IS NULL OR node.doc_id IN $docIds)
             RETURN node.id AS id, node.doc_id AS doc_id, node.text AS text,
                    node.summary AS summary, node.keywords AS keywords,
                    node.content_embedding AS content_embedding, score
@@ -261,6 +267,7 @@ async def vector_search(
             fetch_k=fetch_k,
             embedding=embedding,
             tenants=scopes,
+            docIds=doc_ids,
             k=k,
         )
         return [dict(record) async for record in result]
@@ -313,25 +320,32 @@ async def nearest_chunks(
 
 
 async def fulltext_search(
-    driver: AsyncDriver, query: str, k: int, tenant_id: str | list[str] | None = None
+    driver: AsyncDriver,
+    query: str,
+    k: int,
+    tenant_id: str | list[str] | None = None,
+    doc_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """BM25-style lexical search over chunk text and summaries.
 
     Scores are Lucene scores (unbounded); callers must normalize before
     fusing with the [0, 1] vector channel scores. With `tenant_id` (one scope or
-    a scope set), over-fetch then restrict to those scopes.
+    a scope set) and/or `doc_ids`, over-fetch then restrict to those scopes.
     """
     sanitized = sanitize_fulltext_query(query)
     if not sanitized:
         return []
     scopes = tenant_scopes(tenant_id)
-    fetch_k = tenant_fetch_k(k, scopes, get_settings().tenant_overfetch)
+    fetch_k = scoped_fetch_k(
+        k, scopes is not None or doc_ids is not None, get_settings().tenant_overfetch
+    )
     async with driver.session() as session:
         result = await session.run(
             """
             CALL db.index.fulltext.queryNodes($index, $q, {limit: $fetch_k})
             YIELD node, score
-            WHERE $tenants IS NULL OR node.tenant_id IN $tenants
+            WHERE ($tenants IS NULL OR node.tenant_id IN $tenants)
+              AND ($docIds IS NULL OR node.doc_id IN $docIds)
             RETURN node.id AS id, node.doc_id AS doc_id, node.text AS text,
                    node.summary AS summary, node.keywords AS keywords,
                    node.content_embedding AS content_embedding, score
@@ -341,9 +355,25 @@ async def fulltext_search(
             q=sanitized,
             fetch_k=fetch_k,
             tenants=scopes,
+            docIds=doc_ids,
             k=k,
         )
         return [dict(record) async for record in result]
+
+
+async def source_document_ids(driver: AsyncDriver, sources: list[str]) -> list[str]:
+    """Ids of documents whose reference-counted `sources` array intersects the
+    given set — the resolver behind the read-side `sources` filter."""
+    async with driver.session() as session:
+        result = await session.run(
+            """
+            MATCH (d:Document)
+            WHERE any(s IN d.sources WHERE s IN $sources)
+            RETURN d.id AS id
+            """,
+            sources=sources,
+        )
+        return [record["id"] async for record in result]
 
 
 # Sanitizers are shared via store_common: sanitize_fulltext_query strips Lucene

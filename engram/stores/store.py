@@ -85,17 +85,34 @@ class Store(Protocol):
     # Read-side `tenant_id` accepts one scope or a scope SET (multi-agent swarm
     # scopes): the filter is membership over the single scope each chunk was
     # written with — see store_common.tenant_scopes. Write paths stay single.
+    # `doc_ids` is the DOCUMENT-level scope filter (the resolved form of
+    # SearchRequest.sources — see source_document_ids below): None = no filter,
+    # a list = only chunks of those documents are surfaced. Composes with the
+    # tenant filter (AND).
     async def vector_search(
         self,
         channel: VectorChannel,
         embedding: list[float],
         k: int,
         tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]: ...
 
     async def fulltext_search(
-        self, query: str, k: int, tenant_id: str | list[str] | None = None
+        self,
+        query: str,
+        k: int,
+        tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]: ...
+
+    async def source_document_ids(self, sources: list[str]) -> list[str]:
+        """Ids of documents whose reference-counted `sources` array intersects
+        the given source set — the resolver behind the read-side `sources`
+        filter (SearchRequest.sources). The pipeline resolves ONCE per query and
+        passes the ids into reads as `doc_ids`, so backends only ever apply a
+        plain id-membership test (the same shape as the tenant filter)."""
+        ...
 
     async def fetch_siblings(
         self, seed_ids: list[str], keyword_sibling_limit: int, sequence_max_hops: int
@@ -184,6 +201,7 @@ class Store(Protocol):
         min_sim: float,
         max_neighbors: int,
         tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Agent-memory recall: given the current query embedding, find recorded
         feedback whose query embedding is ≥ `min_sim` cosine-similar (up to

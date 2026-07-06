@@ -517,8 +517,20 @@ class PgvectorStore:
         min_sim: float,
         max_neighbors: int,
         tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict]:
         return []  # agent-memory boost not implemented for the pgvector backend yet
+
+    async def source_document_ids(self, sources: list[str]) -> list[str]:
+        from psycopg.rows import dict_row
+
+        async with self._pool.connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cur:
+                await cur.execute(
+                    "SELECT id FROM documents WHERE sources && %(sources)s::text[]",
+                    {"sources": sources},
+                )
+                return [r["id"] for r in await cur.fetchall()]
 
     async def get_near_dup_links(self, chunk_ids: list[str]) -> dict[str, str]:
         from psycopg.rows import dict_row
@@ -561,6 +573,7 @@ class PgvectorStore:
         embedding: list[float],
         k: int,
         tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         from psycopg.rows import dict_row
 
@@ -575,7 +588,9 @@ class PgvectorStore:
                 # selective scope in a large corpus can yield a short top-k; raise
                 # ef_search (transaction-local) to over-fetch, mirroring the Neo4j
                 # backend's ×tenant_overfetch.
-                await self._set_tenant_ef_search(cur, k, scopes)
+                await self._set_scoped_ef_search(
+                    cur, k, scopes is not None or doc_ids is not None
+                )
                 await cur.execute(
                     f"""
                     SELECT {_CHUNK_COLS}, 1 - ({col} <=> %(vec)s) AS score
@@ -583,9 +598,11 @@ class PgvectorStore:
                     WHERE {col} IS NOT NULL
                       AND (%(tenants)s::text[] IS NULL
                            OR tenant_id = ANY(%(tenants)s::text[]))
+                      AND (%(doc_ids)s::text[] IS NULL
+                           OR doc_id = ANY(%(doc_ids)s::text[]))
                     ORDER BY {col} <=> %(vec)s LIMIT %(k)s
                     """,
-                    {"vec": vec, "tenants": scopes, "k": k},
+                    {"vec": vec, "tenants": scopes, "doc_ids": doc_ids, "k": k},
                 )
                 return [_row(r) for r in await cur.fetchall()]
 
@@ -607,7 +624,7 @@ class PgvectorStore:
         exclude_clause = "AND doc_id <> %(exclude)s" if exclude_doc_id else ""
         async with self._pool.connection() as conn:
             async with conn.cursor(row_factory=dict_row) as cur:
-                await self._set_tenant_ef_search(cur, k, scopes)
+                await self._set_scoped_ef_search(cur, k, scopes is not None)
                 await cur.execute(
                     f"""
                     SELECT id, doc_id, seq, text,
@@ -624,15 +641,14 @@ class PgvectorStore:
                 rows = await cur.fetchall()
         return [r for r in rows if r["sim"] >= min_sim]
 
-    async def _set_tenant_ef_search(
-        self, cur: Any, k: int, scopes: list[str] | None
-    ) -> None:
-        """Transaction-local HNSW over-fetch for a scope-filtered vector read.
+    async def _set_scoped_ef_search(self, cur: Any, k: int, scoped: bool) -> None:
+        """Transaction-local HNSW over-fetch for a scope-filtered vector read
+        (tenant scopes and/or a document-set `doc_ids` filter).
 
         No-op when unscoped. ef_search is clamped to pgvector's [1, 1000] range.
         SET LOCAL only affects the current transaction (the pooled connection's
         `async with` block), so it never leaks to other queries."""
-        if scopes is None:
+        if not scoped:
             return
         overfetch = max(1, int(self._settings().tenant_overfetch))
         ef = min(1000, max(int(k), int(k) * overfetch))
@@ -641,7 +657,11 @@ class PgvectorStore:
         await cur.execute(f"SET LOCAL hnsw.ef_search = {ef}")
 
     async def fulltext_search(
-        self, query: str, k: int, tenant_id: str | list[str] | None = None
+        self,
+        query: str,
+        k: int,
+        tenant_id: str | list[str] | None = None,
+        doc_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         from psycopg.rows import dict_row
 
@@ -662,9 +682,11 @@ class PgvectorStore:
                     WHERE (tsv @@ q OR context_tsv @@ q)
                       AND (%(tenants)s::text[] IS NULL
                            OR tenant_id = ANY(%(tenants)s::text[]))
+                      AND (%(doc_ids)s::text[] IS NULL
+                           OR doc_id = ANY(%(doc_ids)s::text[]))
                     ORDER BY score DESC LIMIT %(k)s
                     """,
-                    {"query": query, "k": k, "tenants": scopes},
+                    {"query": query, "k": k, "tenants": scopes, "doc_ids": doc_ids},
                 )
                 return [_row(r) for r in await cur.fetchall()]
 
