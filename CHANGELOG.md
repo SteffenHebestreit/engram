@@ -3,7 +3,11 @@
 All notable changes to **engram**. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are tagged in git.
 
-## [Unreleased]
+## [0.8.0] - 2026-07-06
+
+The name-complete release: the Python package is `engram` (matching the
+project since the 2026-06-14 rename) and every layer is pip-installable via
+extras. HTTP/MCP/compose deployments are unaffected by the break below.
 
 ### Changed
 - **BREAKING (Python API): the package is now `engram`, not `app`** —
