@@ -3,7 +3,12 @@
 All notable changes to **engram**. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are tagged in git.
 
-## [Unreleased]
+## [0.9.0] - 2026-07-06
+
+Server-side source scoping: a read-side `sources` filter scopes a search to
+documents by their reference-counted source tokens — the document-level sibling
+of tenant scope-sets, for sharing one content-addressed corpus across scopes
+without stamping tenants at ingest.
 
 ### Added
 - **Read-side `sources` scope filter (document-level scope-sets).**
