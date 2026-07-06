@@ -28,15 +28,15 @@ CHANGELOG):
   learned-sparse default-on (only engages when `SPARSE_API_BASE` is set —
   yours isn't), GDS PageRank removed (you never used it; a stale `ppr`
   value degrades to decay with a warning, never an error).
-- **Internal module paths moved** (3-layer package split: `app/core/`,
-  `app/stores/`, `app/interfaces/`) — invisible over HTTP, which is all you
+- **Internal module paths moved** (3-layer package split: `engram/core/`,
+  `engram/stores/`, `engram/interfaces/`) — invisible over HTTP, which is all you
   consume.
 
 ## 2. `tuning.final_top_k` vs top-level `top_k`
 
 **Move to the top-level `top_k`.** It is the public request field, it wins
 over everything (`final_top_k = top_k or settings.final_top_k` —
-`app/core/search.py`), and it is part of the frozen request surface (§8
+`engram/core/search.py`), and it is part of the frozen request surface (§8
 below). `tuning.final_top_k` stays supported as a search-tunable — it is not
 deprecated — but top-level `top_k` is the recommended, robust spelling for a
 client that just wants N results.
@@ -139,7 +139,7 @@ response envelope is:
   "score_gap": float | null }
 ```
 
-(`app/core/models.py::SearchResult` / `SearchResponse`; the MCP `search`
+(`engram/core/models.py::SearchResult` / `SearchResponse`; the MCP `search`
 tool mirrors this 1:1.) **Stability commitment for the 0.x line:** existing
 snake_case field names are frozen; changes are additive-only within a minor
 version; a rename or removal only happens at a minor bump with a

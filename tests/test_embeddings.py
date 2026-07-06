@@ -1,5 +1,5 @@
-from app.config import Settings
-from app.core import embeddings as emb_mod
+from engram.config import Settings
+from engram.core import embeddings as emb_mod
 
 
 class FakeResponse:

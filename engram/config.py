@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     #   "graph"    — Neo4j: adds the GDS community layer and the
     #              structured-entity graph endpoints.
     #   "postgres" — PostgreSQL + pgvector, when Postgres is the infra you run.
-    # The interface layer is chosen by what you start (uvicorn app.main:app,
+    # The interface layer is chosen by what you start (uvicorn engram.main:app,
     # the MCP server, or plain library imports) — not by this flag.
     engram_mode: str = "base"
 
@@ -202,7 +202,7 @@ class Settings(BaseSettings):
     colbert_model: str = "BAAI/bge-m3"
     # reranker stage: disable to skip the cross-encoder round trip entirely
     # (results then fall back to the fused score, exactly like a reranker-down);
-    # reranker_strategy selects a registered reranker (see app/core/rerank.py)
+    # reranker_strategy selects a registered reranker (see engram/core/rerank.py)
     reranker_enabled: bool = True
     reranker_strategy: str = "http"
 
@@ -214,7 +214,7 @@ class Settings(BaseSettings):
     http_max_connections: int = 64
 
     # chunking
-    # which registered Chunker strategy to use (see app/core/chunking.py); "fixed"
+    # which registered Chunker strategy to use (see engram/core/chunking.py); "fixed"
     # is the built-in paragraph/sentence window splitter
     chunk_strategy: str = "fixed"
     chunk_target_chars: int = 1800
@@ -225,7 +225,7 @@ class Settings(BaseSettings):
     # expansion or want a small safety margin.
     chunk_overlap_chars: int = 0
 
-    # which registered MetadataExtractor to use (see app/core/llm.py). Default is
+    # which registered MetadataExtractor to use (see engram/core/llm.py). Default is
     # "yake": statistical keyword extraction + the chunk's lead sentence as the
     # summary — NO LLM call at ingest, so ingestion needs no chat endpoint and
     # isn't bottlenecked on per-chunk generation, while the cross-document
@@ -349,16 +349,16 @@ class Settings(BaseSettings):
     hyde_query_weight: float = 0.5  # share of the original query in the blend
 
     # default search preset applied when a /search request names none (see
-    # app/core/presets.py): "" = no preset, or "cheap" / "balanced" / "max_quality".
+    # engram/core/presets.py): "" = no preset, or "cheap" / "balanced" / "max_quality".
     # A per-request `tuning.preset` and explicit tuning fields override it.
     search_preset: str = ""
 
-    # pipeline strategy selection (see app/core/pipeline.py); defaults reproduce the
+    # pipeline strategy selection (see engram/core/pipeline.py); defaults reproduce the
     # original inline pipeline
     fusion_strategy: str = "dbsf_convex"
     expander_strategy: str = "sequence_keyword"
 
-    # adaptive query routing (see app/core/routing.py): a registered router classifies
+    # adaptive query routing (see engram/core/routing.py): a registered router classifies
     # each query and auto-selects a preset (pipeline shape) so callers — e.g. an
     # agent hitting /search — don't tune every request, and simple queries don't
     # pay for the heavy pipeline. "" = off (use search_preset as before);
@@ -366,13 +366,13 @@ class Settings(BaseSettings):
     # preset/tuning always overrides the router.
     router_strategy: str = ""
 
-    # graph schema profile driving the GDS projection (see app/core/profiles.py) as
+    # graph schema profile driving the GDS projection (see engram/core/profiles.py) as
     # JSON; None = the built-in document profile (Chunk/Keyword over
     # NEXT_CHUNK/HAS_KEYWORD). Extend it to project domain entity nodes/
     # relations loaded via the /graph/entities + /graph/relations endpoints
     graph_profile: GraphProfile | None = None
 
-    # graph proximity strategy (see app/core/pipeline.py PROXIMITIES). "decay" (fixed
+    # graph proximity strategy (see engram/core/pipeline.py PROXIMITIES). "decay" (fixed
     # per-hop fade) is the only built-in: GDS personalized PageRank was REMOVED
     # after benchmarks (HotpotQA + MuSiQue) measured no quality lift over decay
     # at dominant cost (~65% of store latency at 20k docs + the GDS plugin) —
@@ -381,7 +381,7 @@ class Settings(BaseSettings):
     graph_proximity_mode: str = "decay"
 
     # per-channel weights when fusing the default three vector indexes; these
-    # feed the built-in channel set (see app/core/channels.py)
+    # feed the built-in channel set (see engram/core/channels.py)
     content_channel_weight: float = 1.0
     summary_channel_weight: float = 0.9
     keywords_channel_weight: float = 0.8

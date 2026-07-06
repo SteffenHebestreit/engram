@@ -1,4 +1,4 @@
-from app.core.chunking import chunk_text
+from engram.core.chunking import chunk_text
 
 
 def test_short_text_single_chunk():

@@ -10,13 +10,13 @@ import hashlib
 import numpy as np
 import pytest
 
-from app.config import Settings, get_settings
-from app.core import ingest as ingest_mod
-from app.core.channels import get_channel_source, resolve_vector_channels
-from app.core.llm import ExtractionResult
-from app.stores import graph
-from app.stores.store_neo4j import Neo4jStore
-from app.stores.store_pgvector import PgvectorStore
+from engram.config import Settings, get_settings
+from engram.core import ingest as ingest_mod
+from engram.core.channels import get_channel_source, resolve_vector_channels
+from engram.core.llm import ExtractionResult
+from engram.stores import graph
+from engram.stores.store_neo4j import Neo4jStore
+from engram.stores.store_pgvector import PgvectorStore
 
 DIM = get_settings().embedding_dim
 

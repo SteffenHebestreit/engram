@@ -160,7 +160,7 @@ async def search(
         siblings = [s for s in siblings if s.get("tenant_id") in scopes]
 
     # graph proximity per sibling (parallel to `siblings`): per-hop decay from
-    # the seeds (the only built-in — see app/core/pipeline.py PROXIMITIES)
+    # the seeds (the only built-in — see engram/core/pipeline.py PROXIMITIES)
     proximities = await get_proximity(settings.graph_proximity_mode)(
         store, list(seed_scores), siblings, settings
     )

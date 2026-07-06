@@ -1,10 +1,22 @@
 # Pending benchmark runs (need a higher-memory GPU)
 
+> **SCOPE DECISION (2026-07-06): the 4B-class runs below are DESCOPED, not
+> merely deferred.** engram's target is the **home/local setup** (a 16 GB
+> consumer GPU or smaller), and a 4B+ embedder/reranker does not usably fit
+> that alongside the rest of the stack — so measuring it would not change
+> what engram recommends or defaults to. **Qwen3-Reranker-0.6B is the
+> measured recommended ceiling for the target hardware** (+3.15/+3.84
+> nDCG@10 over the bge default, RESULTS §1e, via deploy/reranker). The
+> sections below stay as the method record in case a big-memory box ever
+> makes them relevant to someone else's deployment.
+
 These runs were **blocked by the 16 GB RTX 4080**, not by the method. A 4B
 embedder barely fits 16 GB alongside a reranker (97% VRAM → memory-thrashing →
 ~4× slowdown → a ~2 h run), and an 8B model + reranker doesn't fit at all. They
-are queued for a box with more (ideally **unified**) memory — e.g. a **Strix Halo
-/ Ryzen AI Max** with 96–128 GB unified memory, where 4B/8B models fit easily.
+were once queued for a box with more (ideally **unified**) memory — e.g. a
+**Strix Halo / Ryzen AI Max** with 96–128 GB unified memory, where 4B/8B models
+fit easily — but per the scope decision above they are no longer on engram's
+own roadmap.
 
 > **Hardware note for Strix Halo (AMD):** the bench's `docker-compose.gpu.yml`
 > reserves an **NVIDIA** device. On AMD you need a **ROCm** device mapping

@@ -6,7 +6,7 @@ thin Model Context Protocol adapter over engram's existing HTTP API, so any
 MCP-speaking agent can plug engram in as a drop-in knowledge source. engram's
 HTTP API can also be called directly — this is just the agent-tool front door.
 
-Run (stdio):   python -m app.mcp_server
+Run (stdio):   python -m engram.mcp_server
 Deps:          pip install -r requirements-mcp.txt    (the `mcp` package)
 Config:        ENGRAM_API_BASE (default http://localhost:8088)
 

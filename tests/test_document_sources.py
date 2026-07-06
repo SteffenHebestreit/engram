@@ -1,6 +1,6 @@
 import pytest
 
-from app.stores import graph
+from engram.stores import graph
 
 
 class _Result:

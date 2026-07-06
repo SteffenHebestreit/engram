@@ -3,6 +3,35 @@
 All notable changes to **engram**. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are tagged in git.
 
+## [Unreleased]
+
+### Changed
+- **BREAKING (Python API): the package is now `engram`, not `app`** —
+  `git mv app engram`, approved as the packaging-grade name. Entrypoints
+  move with it: `uvicorn engram.main:app` (or the canonical
+  `engram.interfaces.main:app`, which the Dockerfile uses) and
+  `python -m engram.mcp_server`. Compose/HTTP/MCP deployments are
+  unaffected (the CMD lives in the image); only direct Python imports and
+  hand-written `uvicorn app.main:app` invocations must update. Env vars,
+  the `engram.plugins` entry-point group (already so named) and the HTTP
+  field contract are untouched.
+- **Scope decision: the Qwen3-Reranker-4B benchmark is descoped, not
+  deferred.** engram targets home/local setups (≤16 GB consumer GPUs); a
+  4B-class reranker/embedder does not usably fit that, so the measurement
+  would not change engram's recommendations. **Qwen3-Reranker-0.6B stays
+  the measured recommended ceiling** (+3.15/+3.84 nDCG@10, RESULTS §1e).
+  bench/PENDING.md carries the decision; its method notes remain for
+  big-memory deployments.
+
+### Added
+- **`pyproject.toml` — installable per layer.** `pip install -e .` = layer 1
+  (core) + the embedded engramdb store, no server frameworks or DB drivers;
+  extras compose the rest: `[ann]` (usearch), `[neo4j]`, `[postgres]`,
+  `[api]`, `[mcp]`, `[all]`. Docker builds keep using requirements*.txt
+  (same pins). Note: the PyPI name "engram" is held by an unrelated
+  placeholder, so publishing would need a PEP 541 request — checkout/git
+  installs are unaffected.
+
 ## [0.7.1] - 2026-07-06
 
 CI-green patch of 0.7.0 — no runtime behavior changes; pin this tag rather

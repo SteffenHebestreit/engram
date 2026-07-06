@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/wh
 COPY bench/requirements.txt ./bench-requirements.txt
 RUN pip install --no-cache-dir -r bench-requirements.txt
 
-COPY app ./app
+COPY engram ./engram
 COPY bench ./bench
 
 CMD ["python", "-m", "bench.run_benchmark"]

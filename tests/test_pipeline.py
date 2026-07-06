@@ -2,11 +2,11 @@ import math
 
 import pytest
 
-from app.config import Settings
-from app.core import pipeline
-from app.core.channels import resolve_vector_channels
-from app.stores import graph
-from app.stores.store_neo4j import Neo4jStore
+from engram.config import Settings
+from engram.core import pipeline
+from engram.core.channels import resolve_vector_channels
+from engram.stores import graph
+from engram.stores.store_neo4j import Neo4jStore
 
 
 def _sib(chunk_id, via, distance, strength):

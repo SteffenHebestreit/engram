@@ -238,15 +238,15 @@ async def main():
     async def local_rerank(client, query, texts):
         return cross_encode(query, list(texts))
 
-    import app.core.embeddings as emb_mod
-    import app.core.ingest as ingest_mod
-    import app.core.search as search_mod
-    from app.config import get_settings
-    from app.core.eval import attribute_channels, bootstrap_ci
-    from app.core.ingest import ingest_document
-    from app.core.rerank import RERANKERS
-    from app.core.search import search
-    from app.stores.store import create_store
+    import engram.core.embeddings as emb_mod
+    import engram.core.ingest as ingest_mod
+    import engram.core.search as search_mod
+    from engram.config import get_settings
+    from engram.core.eval import attribute_channels, bootstrap_ci
+    from engram.core.ingest import ingest_document
+    from engram.core.rerank import RERANKERS
+    from engram.core.search import search
+    from engram.stores.store import create_store
 
     emb_mod.embed_texts = ingest_mod.embed_texts = search_mod.embed_texts = embed_texts
     emb_mod.embed_text = search_mod.embed_text = embed_text
@@ -275,7 +275,7 @@ async def main():
         async def embed_sparse_text(client, text):
             return (await embed_sparse_texts(client, [text]))[0]
 
-        # ingest lazy-imports embed_sparse_texts from app.embeddings; search
+        # ingest lazy-imports embed_sparse_texts from engram.embeddings; search
         # binds embed_sparse_text at module load — patch both namespaces
         emb_mod.embed_sparse_texts = embed_sparse_texts
         search_mod.embed_sparse_text = embed_sparse_text

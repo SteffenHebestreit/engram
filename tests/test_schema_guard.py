@@ -1,8 +1,8 @@
 import pytest
 
-from app.config import Settings
-from app.core import schema
-from app.core.channels import VectorChannel
+from engram.config import Settings
+from engram.core import schema
+from engram.core.channels import VectorChannel
 
 
 def test_signature_stable_and_changes_with_index_affecting_config():

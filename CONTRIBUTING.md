@@ -11,7 +11,7 @@ environment to develop or test.
 docker compose --profile test run --rm tests
 
 # lint (same as CI)
-docker compose --profile test run --rm tests ruff check app scripts tests
+docker compose --profile test run --rm tests ruff check engram scripts tests
 
 # fast, no-DB subset (engramdb is in-process, so most tests need no server)
 docker compose --profile test run --rm --no-deps tests \
@@ -19,7 +19,7 @@ docker compose --profile test run --rm --no-deps tests \
   --ignore=tests/test_integration_pgvector.py -q
 ```
 
-CI runs `ruff check app scripts tests` and the test suite; please make sure both
+CI runs `ruff check engram scripts tests` and the test suite; please make sure both
 pass before opening a PR.
 
 ## Guidelines
@@ -32,13 +32,13 @@ pass before opening a PR.
   for comparative claims, significance-tested (bootstrap CIs + paired tests, as in
   `bench/compare.py`). No un-verified superiority claims.
 - **New store backends** register on `STORES` and implement the `Store` protocol
-  (`app/stores/store.py`); new pipeline stages register on their strategy registries
-  (`app/core/pipeline.py`, `app/core/rerank.py`).
-- **Opt-in by default** for new signals/features (a flag in `app/config.py` +
+  (`engram/stores/store.py`); new pipeline stages register on their strategy registries
+  (`engram/core/pipeline.py`, `engram/core/rerank.py`).
+- **Opt-in by default** for new signals/features (a flag in `engram/config.py` +
   `SEARCH_TUNABLE_FIELDS` if it's search-time), so the default pipeline is stable.
 
 ## Reporting issues
 
-Include the engram version (`GET /` or `app/interfaces/main.py`), the `STORE_BACKEND`, and a
+Include the engram version (`GET /` or `engram/interfaces/main.py`), the `STORE_BACKEND`, and a
 minimal repro. For retrieval-quality reports, a small golden set you can run
 through `POST /eval` is ideal.

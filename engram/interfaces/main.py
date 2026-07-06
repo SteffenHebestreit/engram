@@ -217,7 +217,7 @@ async def eval_endpoint(req: EvalRequest):
     confidence intervals, plus **per-channel attribution**: which retrieval
     channels surfaced each recovered gold hit, and which it found *uniquely*
     (lost without that channel). Reproducible, no LLM judge. Pass `tuning` to
-    score a specific config (e.g. sparse on vs off). See app/core/eval.py.
+    score a specific config (e.g. sparse on vs off). See engram/core/eval.py.
     """
     from ..core.eval import run_evaluation
 
@@ -245,7 +245,7 @@ async def feedback_endpoint(req: FeedbackRequest):
     the agent-memory boost is enabled (`MEMORY_BOOST_ENABLED`), the query is also
     embedded and stored, so a later *similar* query can recall these chunks
     (`memory_candidates`) — the learning side of the write-path that a stateless
-    retriever can't capture. See app/stores/store.py / app/core/search.py."""
+    retriever can't capture. See engram/stores/store.py / engram/core/search.py."""
     settings = get_settings()
     query_embedding = None
     if settings.memory_boost_enabled:

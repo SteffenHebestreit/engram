@@ -43,7 +43,7 @@ log = logging.getLogger(__name__)
 
 FULLTEXT_INDEX = "chunk_fulltext"
 
-# marker node holding the index schema signature (see app/core/schema.py)
+# marker node holding the index schema signature (see engram/core/schema.py)
 SCHEMA_META_ID = "schema"
 
 

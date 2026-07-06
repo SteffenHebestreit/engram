@@ -1,15 +1,15 @@
 import pytest
 
-from app.config import Settings
-from app.core.channels import VectorChannel
-from app.stores import graph
-from app.stores.store import Store, create_store
-from app.stores.store_neo4j import Neo4jStore
+from engram.config import Settings
+from engram.core.channels import VectorChannel
+from engram.stores import graph
+from engram.stores.store import Store, create_store
+from engram.stores.store_neo4j import Neo4jStore
 
 
 def test_create_store_defaults_to_embedded_engramdb():
     # ENGRAM_MODE defaults to "base" = base-layer-only on the embedded store
-    from app.stores.store_engramdb import EngramDBStore
+    from engram.stores.store_engramdb import EngramDBStore
 
     settings = Settings()
     assert settings.engram_mode == "base"
@@ -39,7 +39,7 @@ def test_unknown_mode_is_rejected():
 
 
 def test_pgvector_backend_is_selectable():
-    from app.stores.store_pgvector import PgvectorStore
+    from engram.stores.store_pgvector import PgvectorStore
 
     store = create_store(Settings(store_backend="pgvector"))
     assert isinstance(store, PgvectorStore)
@@ -54,7 +54,7 @@ def test_unknown_backend_raises_listing_options():
 def test_builtin_backend_with_failed_driver_import_reports_the_real_cause(monkeypatch):
     # a built-in backend whose driver import failed must NOT surface as
     # "unknown store" (reads as a name typo); it names the missing driver
-    import app.stores.store as store_mod
+    import engram.stores.store as store_mod
 
     monkeypatch.setitem(
         store_mod._import_failures, "fakedb", "No module named 'fakedb_driver'"

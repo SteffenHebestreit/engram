@@ -1,0 +1,55 @@
+# Packaging for the 3-layer architecture: the base install IS layer 1 + the
+# embedded engramdb store (ENGRAM_MODE=base as a library); every other layer
+# is an extra. Docker builds keep using requirements*.txt (same pins).
+#
+# NOTE: the PyPI name "engram" is currently held by an unrelated placeholder
+# (v0.1.0, 2025) — installing from a checkout / git URL is unaffected
+# (`pip install -e .[api]`); publishing would need a PEP 541 name request or
+# a different distribution name (the `import engram` package name is ours
+# either way).
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "engram"
+description = "Edge·Node·Generative·Retrieval·Augmented·Memory — an embedded-first RAG + agent-memory retrieval engine (graph + 4-channel hybrid + cross-encoder rerank) with honest, significance-tested benchmarks"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { file = "LICENSE" }
+dynamic = ["version"]
+# layer 1 (core) + the embedded engramdb backend: zero server frameworks,
+# zero database drivers — matches requirements-core.txt minus usearch (see
+# the `ann` extra)
+dependencies = [
+    "httpx>=0.27",
+    "numpy>=1.26",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.2",
+    "yake>=0.4.8",
+]
+
+[project.optional-dependencies]
+# engramdb's sub-linear ANN index + i8/b1 quantization (falls back to an
+# exact matmul without it — correct, just slower at scale)
+ann = ["usearch>=2.12"]
+# layer-2 backends (ENGRAM_MODE=graph / postgres)
+neo4j = ["neo4j>=5.20"]
+postgres = ["psycopg[binary]>=3.2", "psycopg-pool>=3.2", "pgvector>=0.3"]
+# layer-3 interfaces
+api = ["fastapi>=0.110", "uvicorn[standard]>=0.29"]
+mcp = ["mcp>=1.2"]
+all = [
+    "engram[ann,neo4j,postgres,api,mcp]",
+]
+
+[project.urls]
+Repository = "https://github.com/SteffenHebestreit/engram"
+Changelog = "https://github.com/SteffenHebestreit/engram/blob/main/CHANGELOG.md"
+
+[tool.setuptools.packages.find]
+include = ["engram*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "engram.__version__" }

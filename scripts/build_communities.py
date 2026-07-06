@@ -11,9 +11,9 @@ import asyncio
 
 import httpx
 
-from app.config import get_settings
-from app.core.community import build_communities
-from app.stores.store import create_store
+from engram.config import get_settings
+from engram.core.community import build_communities
+from engram.stores.store import create_store
 
 
 async def main() -> None:

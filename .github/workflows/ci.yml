@@ -22,7 +22,7 @@ jobs:
         run: docker compose build tests
 
       - name: Lint (ruff)
-        run: docker compose run --rm tests ruff check app scripts tests
+        run: docker compose run --rm tests ruff check engram scripts tests
 
       # starts Neo4j (+ GDS) and Postgres (pgvector) via depends_on, then runs
       # the whole suite including both live-database integration tests

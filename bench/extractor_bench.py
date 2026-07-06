@@ -1,7 +1,7 @@
 """Compare LLM models for engram's metadata-extraction task — speed AND quality.
 
 The `default` metadata extractor makes one /chat/completions call per chunk for
-3-8 keywords + a one-sentence summary as JSON (see app/core/llm.py). When you point it
+3-8 keywords + a one-sentence summary as JSON (see engram/core/llm.py). When you point it
 at a small/fast model (EXTRACTION_LLM_*), you want to know: is it fast enough, and
 is it good enough? This harness answers both over the REAL extraction prompt and
 parser, across as many models as you can serve, with the no-LLM `yake` path as the
@@ -56,9 +56,9 @@ from pathlib import Path
 
 import httpx
 
-from app.config import get_settings
-from app.core.chunking import get_chunker
-from app.core.llm import (
+from engram.config import get_settings
+from engram.core.chunking import get_chunker
+from engram.core.llm import (
     _EXTRACTION_SYSTEM_PROMPT,
     EXTRACTION_JSON_SCHEMA,
     _parse_json_object,

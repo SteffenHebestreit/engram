@@ -13,10 +13,10 @@ from pathlib import Path
 
 import httpx
 
-from app.config import get_settings
-from app.core.ingest import ingest_document
-from app.core.search import search
-from app.stores.store import create_store
+from engram.config import get_settings
+from engram.core.ingest import ingest_document
+from engram.core.search import search
+from engram.stores.store import create_store
 
 SAMPLE_TEXT = """\
 Graph databases store data as nodes and relationships instead of tables. \

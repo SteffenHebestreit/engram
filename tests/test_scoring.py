@@ -1,6 +1,6 @@
 import math
 
-from app.core.scoring import (
+from engram.core.scoring import (
     median_proximity_scores,
     numeric_conflict,
     recency_blend,

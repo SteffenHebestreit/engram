@@ -1,6 +1,6 @@
 import pytest
 
-from app.config import SEARCH_TUNABLE_FIELDS, Settings
+from engram.config import SEARCH_TUNABLE_FIELDS, Settings
 
 
 def test_tuned_empty_returns_self():

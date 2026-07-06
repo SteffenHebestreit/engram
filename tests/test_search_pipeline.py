@@ -2,11 +2,11 @@ import math
 
 import pytest
 
-from app.config import Settings
-from app.core import rerank as rerank_mod
-from app.core import search as search_mod
-from app.stores import graph
-from app.stores.store_neo4j import Neo4jStore
+from engram.config import Settings
+from engram.core import rerank as rerank_mod
+from engram.core import search as search_mod
+from engram.stores import graph
+from engram.stores.store_neo4j import Neo4jStore
 
 # embeddings chosen so A/B/D/E/F are cohesive and C is the outlier
 CHUNKS = {

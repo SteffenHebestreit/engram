@@ -5,11 +5,11 @@ WORKDIR /srv/engram
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app ./app
+COPY engram ./engram
 COPY scripts ./scripts
 
 EXPOSE 8088
-CMD ["uvicorn", "app.interfaces.main:app", "--host", "0.0.0.0", "--port", "8088"]
+CMD ["uvicorn", "engram.interfaces.main:app", "--host", "0.0.0.0", "--port", "8088"]
 
 # --- test image: dev dependencies + the test suite ---
 FROM base AS test

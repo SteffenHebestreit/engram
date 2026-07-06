@@ -1,11 +1,11 @@
-"""Adaptive query routing (app/core/routing.py): the no-LLM heuristic classifier and
+"""Adaptive query routing (engram/core/routing.py): the no-LLM heuristic classifier and
 its integration into search() (enabled by ROUTER_STRATEGY, overridable per call)."""
 
-from app.config import Settings
-from app.core import search as search_mod
-from app.core.routing import get_router
-from app.stores import graph
-from app.stores.store_neo4j import Neo4jStore
+from engram.config import Settings
+from engram.core import search as search_mod
+from engram.core.routing import get_router
+from engram.stores import graph
+from engram.stores.store_neo4j import Neo4jStore
 
 R = get_router("heuristic")
 S = Settings()  # hyde_max_query_words = 8

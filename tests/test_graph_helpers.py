@@ -1,5 +1,5 @@
-from app.stores.graph import fulltext_search
-from app.stores.store_common import sanitize_fulltext_query
+from engram.stores.graph import fulltext_search
+from engram.stores.store_common import sanitize_fulltext_query
 
 
 def test_sanitize_strips_lucene_syntax():

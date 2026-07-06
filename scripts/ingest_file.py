@@ -11,9 +11,9 @@ from pathlib import Path
 
 import httpx
 
-from app.config import get_settings
-from app.core.ingest import ingest_document
-from app.stores.store import create_store
+from engram.config import get_settings
+from engram.core.ingest import ingest_document
+from engram.stores.store import create_store
 
 
 async def main() -> None:

@@ -14,3 +14,4 @@ venv/
 
 # fine-tuned model artifacts (bench/finetune_reranker.py output — multi-GB, regenerable)
 models/
+*.egg-info/

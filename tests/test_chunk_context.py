@@ -2,8 +2,8 @@
 superseded document's context is not surfaced unless include_invalidated is set.
 Context is intra-document, so the gate is all-or-nothing on the anchor's doc."""
 
-from app.config import Settings
-from app.interfaces import main as main_mod
+from engram.config import Settings
+from engram.interfaces import main as main_mod
 
 
 class _FakeStore:

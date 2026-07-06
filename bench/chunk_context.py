@@ -58,10 +58,10 @@ async def main():
     )
 
     install_local_models()
-    from app.config import get_settings
-    from app.core.ingest import ingest_document
-    from app.core.search import search
-    from app.stores.store import create_store
+    from engram.config import get_settings
+    from engram.core.ingest import ingest_document
+    from engram.core.search import search
+    from engram.stores.store import create_store
 
     store = create_store(get_settings())
     await store.connect()

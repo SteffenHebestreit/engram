@@ -41,11 +41,11 @@ from collections import defaultdict
 
 import numpy as np
 
-from app.config import get_settings
-from app.core import ingest as ingest_mod
-from app.core import search as search_mod
-from app.core.llm import ExtractionResult
-from app.stores.store import create_store
+from engram.config import get_settings
+from engram.core import ingest as ingest_mod
+from engram.core import search as search_mod
+from engram.core.llm import ExtractionResult
+from engram.stores.store import create_store
 
 # the active per-query timing bucket: {label: [durations...]}; wrappers append here
 _CURRENT: dict[str, list[float]] | None = None
@@ -128,7 +128,7 @@ def _instrument_models(monkeypatch_fakes: bool) -> None:
         search_mod.embed_texts = fake_embed_texts
         search_mod.generate_hypothetical_answer = fake_hyde
         # identity reranker: keep fused order, no network
-        import app.core.rerank as rerank_mod
+        import engram.core.rerank as rerank_mod
 
         async def fake_rerank(client, query, texts):
             return [1.0 / (i + 1) for i in range(len(texts))]

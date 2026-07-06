@@ -4,7 +4,7 @@ The GraphRAG-style theme layer (a Neo4j + GDS capability): `detect_communities`
 streams Leiden over a fresh projection of the chunk/keyword graph, and the save/
 list/vectors functions persist and serve the resulting `Community` nodes with
 their LLM reports and report embeddings. Orchestration (report generation, global
-search) lives in app/core/community.py; this module is only the neo4j-specific storage
+search) lives in engram/core/community.py; this module is only the neo4j-specific storage
 half, reached through the Store protocol.
 
 Degrades softly: no GDS plugin, no Leiden, or a raced projection all return

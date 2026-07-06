@@ -1,12 +1,12 @@
 """Asymmetric query/passage instruction prefixes for instruction-tuned embedders
 (E5 / GTE / Qwen3-Embedding / ...). Empty by default — a no-op for BGE-M3."""
 
-from app.config import Settings
-from app.core import ingest as ingest_mod
-from app.core import search as search_mod
-from app.core.llm import ExtractionResult
-from app.stores import graph
-from app.stores.store_neo4j import Neo4jStore
+from engram.config import Settings
+from engram.core import ingest as ingest_mod
+from engram.core import search as search_mod
+from engram.core.llm import ExtractionResult
+from engram.stores import graph
+from engram.stores.store_neo4j import Neo4jStore
 
 
 class _IngestStore:

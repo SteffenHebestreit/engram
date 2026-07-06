@@ -9,7 +9,7 @@ Two ways to run engram, same pipeline:
   **lower latency / memory / cost** — the payoff growing with corpus size.
 
 It is a drop-in because everything already talks to the `Store` protocol
-([app/stores/store.py](../app/stores/store.py)); `search.py` / `ingest.py` don't change.
+([engram/stores/store.py](../engram/stores/store.py)); `search.py` / `ingest.py` don't change.
 
 ## TL;DR — evaluation verdict (2026-06-27)
 
@@ -353,7 +353,7 @@ change these deltas.
   `BAAI/bge-reranker-v2-m3` on the RTX 4080 — see "Real production-model
   head-to-head" below). A large-scale (50k+) real-corpus *latency* sweep is the
   remaining measurement.
-- **Prototype shipped** ([app/stores/store_engramdb.py](../app/stores/store_engramdb.py),
+- **Prototype shipped** ([engram/stores/store_engramdb.py](../engram/stores/store_engramdb.py),
   `STORE_BACKEND=engramdb`) — Tier 1 of the plan, embodying the findings: embedded
   single-process store with in-memory vector (brute-force cosine), BM25 (inverted
   index over text+summary+context → contextual BM25), **native-adjacency** graph

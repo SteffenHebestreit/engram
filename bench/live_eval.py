@@ -29,10 +29,10 @@ from pathlib import Path
 import httpx
 
 import bench.run_benchmark as rb
-from app.config import get_settings
-from app.core.ingest import ingest_document
-from app.core.search import search
-from app.stores.store import create_store
+from engram.config import get_settings
+from engram.core.ingest import ingest_document
+from engram.core.search import search
+from engram.stores.store import create_store
 from bench.compare import paired_delta  # bootstrap-CI + sign-test, the repo's bar
 
 CONCURRENCY = int(os.environ.get("BENCH_CONCURRENCY", "12"))
@@ -58,7 +58,7 @@ def _maybe_register_local_reranker() -> None:
               flush=True)
         return
     ce = CrossEncoder(name, max_length=int(os.environ.get("BENCH_RERANK_MAX_LEN", "512")))
-    from app.core.rerank import RERANKERS
+    from engram.core.rerank import RERANKERS
 
     async def _local_rerank(client, query, texts):
         if not texts:

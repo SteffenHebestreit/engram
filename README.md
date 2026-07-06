@@ -295,15 +295,17 @@ host itself are reachable from inside the containers as
 `.env`.
 
 **No server at all — base layer as a library.** The core pipeline + embedded
-store import directly (`pip install -r requirements-core.txt`: no FastAPI, no
+store import directly (`pip install -e .` — or `-e .[ann]` for the fast ANN
+index; layered extras `[neo4j]`, `[postgres]`, `[api]`, `[mcp]`, `[all]` add
+the other layers. Equivalent: `pip install -r requirements-core.txt`): no FastAPI, no
 database drivers):
 
 ```python
 import asyncio, httpx
-from app.config import Settings
-from app.core.ingest import ingest_document
-from app.core.search import search
-from app.stores.store import create_store
+from engram.config import Settings
+from engram.core.ingest import ingest_document
+from engram.core.search import search
+from engram.stores.store import create_store
 
 async def main():
     settings = Settings()                    # ENGRAM_MODE=base → embedded store
@@ -414,7 +416,7 @@ MCP-speaking agent can plug it in directly:
 
 ```bash
 pip install -r requirements-mcp.txt
-ENGRAM_API_BASE=http://localhost:8088 python -m app.mcp_server   # stdio
+ENGRAM_API_BASE=http://localhost:8088 python -m engram.mcp_server   # stdio
 ```
 
 It exposes `search`, `get_chunk_context`, `list_documents`, `search_themes`,

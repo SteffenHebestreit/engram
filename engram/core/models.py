@@ -30,7 +30,7 @@ class SearchRequest(BaseModel):
     # per-request overrides of search-shaping settings (see
     # SEARCH_TUNABLE_FIELDS); e.g. {"hyde_enabled": false, "final_top_k": 5}.
     # A "preset" key selects a named bundle (cheap/balanced/max_quality, see
-    # app/core/presets.py); explicit fields here override the preset.
+    # engram/core/presets.py); explicit fields here override the preset.
     tuning: dict[str, object] | None = None
     # restrict the search to one tenant's documents, or — for multi-agent swarm
     # scopes — a LIST of scopes readable together (e.g. an agent's private scope
@@ -93,7 +93,7 @@ class EvalCase(BaseModel):
 
 class EvalRequest(BaseModel):
     """A golden set to score engram's retrieval against — judge-free, on your
-    own corpus (see app/core/eval.py)."""
+    own corpus (see engram/core/eval.py)."""
     cases: list[EvalCase] = Field(min_length=1)
     k_values: list[int] = [10]
     top_k: int = 50

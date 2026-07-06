@@ -1,7 +1,7 @@
 import httpx
 
-from app.config import Settings
-from app.core import rerank as rerank_mod
+from engram.config import Settings
+from engram.core import rerank as rerank_mod
 
 
 class _Resp:

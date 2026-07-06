@@ -14,15 +14,15 @@ import hashlib
 import numpy as np
 import pytest
 
-from app.config import get_settings
-from app.core import ingest as ingest_mod
-from app.core import rerank as rerank_mod
-from app.core import search as search_mod
-from app.core.channels import resolve_vector_channels
-from app.core.chunking import get_chunker
-from app.core.ingest import compute_document_id
-from app.core.llm import ExtractionResult
-from app.stores.store_pgvector import PgvectorStore
+from engram.config import get_settings
+from engram.core import ingest as ingest_mod
+from engram.core import rerank as rerank_mod
+from engram.core import search as search_mod
+from engram.core.channels import resolve_vector_channels
+from engram.core.chunking import get_chunker
+from engram.core.ingest import compute_document_id
+from engram.core.llm import ExtractionResult
+from engram.stores.store_pgvector import PgvectorStore
 
 SETTINGS = get_settings()
 DIM = SETTINGS.embedding_dim

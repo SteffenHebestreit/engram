@@ -1,4 +1,4 @@
-from app.core.llm import _parse_json_object
+from engram.core.llm import _parse_json_object
 
 
 def test_plain_json():

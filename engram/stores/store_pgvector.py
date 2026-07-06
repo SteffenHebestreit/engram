@@ -9,7 +9,7 @@ already run Postgres. It keeps engram's retrieval model intact in SQL:
   * HAS_KEYWORD siblings-> a `chunk_keywords` join table (shared keyword counts)
 
 Graph proximity is the standard per-hop decay (the only built-in — see
-app/core/pipeline.py). Structured-entity ingest (arbitrary typed nodes + relations)
+engram/core/pipeline.py). Structured-entity ingest (arbitrary typed nodes + relations)
 and community synthesis are Neo4j-only and unsupported here.
 
 The dict shapes returned by every read mirror the Neo4j backend, so the

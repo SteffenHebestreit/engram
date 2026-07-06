@@ -1,6 +1,6 @@
 import logging
 
-from app.core.observability import configure_logging
+from engram.core.observability import configure_logging
 
 
 def test_configure_logging_sets_root_level():

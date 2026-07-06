@@ -1,13 +1,13 @@
-from app.config import Settings
-from app.core import ingest as ingest_mod
-from app.core.channels import (
+from engram.config import Settings
+from engram.core import ingest as ingest_mod
+from engram.core.channels import (
     VectorChannel,
     get_channel_source,
     resolve_vector_channels,
 )
-from app.core.llm import ExtractionResult
-from app.stores import graph
-from app.stores.store_neo4j import Neo4jStore
+from engram.core.llm import ExtractionResult
+from engram.stores import graph
+from engram.stores.store_neo4j import Neo4jStore
 
 
 def test_default_channels_match_legacy_shape():

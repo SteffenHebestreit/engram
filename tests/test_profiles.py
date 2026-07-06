@@ -1,7 +1,7 @@
 import pytest
 
-from app.config import Settings
-from app.core.profiles import DEFAULT_PROFILE, GraphProfile, RelationSpec, resolve_profile
+from engram.config import Settings
+from engram.core.profiles import DEFAULT_PROFILE, GraphProfile, RelationSpec, resolve_profile
 
 
 def test_default_profile_reproduces_document_projection():
