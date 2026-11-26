@@ -374,7 +374,7 @@ document's current `sources`.
 | `GET /chunks/{id}/context?before=2&after=2` | the surrounding pages of any chunk |
 | `POST /feedback` | record which chunks an agent actually used (feeds the opt-in memory boost) |
 | `POST /eval` | judge-free retrieval eval of your own golden set against the live store |
-| `GET /health` | is everything alive? |
+| `GET /health` | is everything alive, and which model endpoints does engram call (`model_endpoints`, `plugins`)? |
 
 `POST /search` also accepts a `tuning` object to override search-shaping
 settings **per request** (weights, strategies, HyDE, autocut, ...) without a

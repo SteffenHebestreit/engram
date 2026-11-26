@@ -3,6 +3,20 @@
 All notable changes to **engram**. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are tagged in git.
 
+## [Unreleased]
+
+### Added
+- **`GET /health` reports where engram sends text.** Besides `status`, it
+  lists every configured model endpoint as `model_endpoints`: `role`
+  (`embedding`, `sparse_embedding`, `llm`, `extraction_llm`, `reranker`,
+  `colbert`), `base_url` and `model`. A blank endpoint is not called and
+  is not listed. Base URLs carry no user info, query or fragment, and no
+  API key is reported. `plugins` counts the `engram.plugins` entry points
+  that loaded; a plugin may call endpoints of its own, which cannot be
+  listed. A client that may only send data to approved hosts can judge
+  these before it sends a document or a query
+  (`engram/core/endpoints.py`).
+
 ## [0.9.0] - 2026-07-06
 
 Server-side source scoping: a read-side `sources` filter scopes a search to

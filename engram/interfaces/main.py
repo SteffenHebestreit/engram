@@ -7,6 +7,7 @@ from .. import __version__
 from ..config import get_settings
 from ..core.community import build_communities, search_communities
 from ..core.embeddings import embed_text
+from ..core.endpoints import model_endpoints
 from ..core.ingest import ingest_document
 from ..core.models import (
     ChunkContextResponse,
@@ -40,7 +41,7 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     configure_logging(settings.log_level)
     # discover any third-party strategy/store plugins before building the store
-    load_entrypoints()
+    app.state.plugins = load_entrypoints()
     app.state.store = create_store(settings)
     await app.state.store.connect()
     app.state.http = httpx.AsyncClient(
@@ -58,8 +59,15 @@ app = FastAPI(title="engram", version=__version__, lifespan=lifespan)
 
 @app.get("/health")
 async def health():
+    """Liveness, plus where engram sends text: every configured model endpoint (role, base URL without
+    credentials, model) and how many plugins loaded (a plugin may call endpoints of its own, which
+    cannot be listed). A client that may only send data to approved hosts judges these."""
     await app.state.store.verify_connectivity()
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "model_endpoints": model_endpoints(get_settings()),
+        "plugins": getattr(app.state, "plugins", 0),
+    }
 
 
 @app.post("/documents", response_model=IngestResponse)
