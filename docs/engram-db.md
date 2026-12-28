@@ -643,9 +643,9 @@ like f16. b1 builds no graph and scans one bit per dimension. Its shortlist is n
 with noise added, at about 0.85 cosine to the original.) On Windows the usearch
 package has no SIMD code for f16; f32 is about five times as fast there.
 
-**Before and after** (0.9.0 against this version):
+**Before and after** (0.9.0 against 0.10.0):
 
-| | 0.9.0 | now |
+| | 0.9.0 | 0.10.0 |
 |---|---|---|
 | whole `search()`, SciFact, instant model endpoints (Linux container) | 12–14 ms | 6–7 ms |
 | first search after a write, same setup | 630–940 ms | 12–17 ms |

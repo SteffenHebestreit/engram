@@ -5,15 +5,23 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-28
+
+The durability and recall release: the embedded store keeps every acknowledged
+write through a crash, searches small scopes exactly and answers faster;
+documents can state facts that change (`supersede_key`) and be read as of a
+moment (`as_of`). Read the upgrade notes below before you update an engramdb
+deployment.
+
 ### Added
 - **`GET /health` reports where engram sends text.** Besides `status`, it
   lists every configured model endpoint as `model_endpoints`: `role`
   (`embedding`, `sparse_embedding`, `llm`, `extraction_llm`, `reranker`,
   `colbert`), `base_url` and `model`. A blank endpoint is not called and
-  is not listed. Base URLs carry no user info, query or fragment, and no
-  API key is reported. `plugins` counts the installed `engram.plugins` entry
-  points; a plugin may call endpoints of its own, which cannot be
-  listed. A client that may only send data to approved hosts can judge
+  is not listed. Base URLs carry no user info, query or fragment, one
+  without a host is shown as `invalid url`, and no API key is reported.
+  `plugins` counts the installed `engram.plugins` entry points; a plugin may
+  call endpoints of its own, which cannot be listed. A client that may only send data to approved hosts can judge
   these before it sends a document or a query
   (`engram/core/endpoints.py`).
 - **`supersede_key` on ingest: facts that change.** Names the thing a document
@@ -93,8 +101,6 @@ All notable changes to **engram**. Format loosely follows
 - pgvector: an unscoped search never got more than 40 hits per vector channel, the
   default search depth of its index, however many were asked for.
 - Invalidating a document twice moved the end of its validity to the second call.
-- `GET /health` reported an endpoint URL without its `http://` as it was, including a
-  password in it. Such a URL is now shown as `invalid url`.
 
 ### Upgrade notes
 - engramdb opens snapshots of earlier versions as they are and rewrites them in the
