@@ -145,7 +145,7 @@ async def test_b1_quantization_preserves_ranking():
          "embeddings": {"content_embedding": vecs[i].tolist()}}
         for i in range(n)
     ]
-    store = EngramDBStore(quantization="b1")
+    store = EngramDBStore(quantization="b1", ann_threshold=0)
     await store.connect()
     await store.init_schema()
     await store.save_document("d", "t", ["s"], chunks)
@@ -178,7 +178,7 @@ async def test_b1_rescore_shortlist_is_load_bearing():
          "embeddings": {"content_embedding": vecs[i].tolist()}}
         for i in range(n)
     ]
-    store = EngramDBStore(quantization="b1")
+    store = EngramDBStore(quantization="b1", ann_threshold=0)
     await store.connect()
     await store.init_schema()
     await store.save_document("d", "t", ["s"], chunks)
@@ -197,11 +197,12 @@ async def test_b1_rescore_shortlist_is_load_bearing():
             tot += len(got & ex) / k
         return tot / len(qs)
 
+    shipped = m._B1_RESCORE_MULT
     try:
         r1 = await mean_recall_vs_exact(1)    # narrow: hamming top-k only
-        r16 = await mean_recall_vs_exact(16)  # shipped: k*16 shortlist + rescore
+        r16 = await mean_recall_vs_exact(16)  # k*16 shortlist + rescore (64 is shipped)
     finally:
-        m._B1_RESCORE_MULT = 16  # restore module default
+        m._B1_RESCORE_MULT = shipped
     assert r16 >= r1 + 0.1, (r1, r16)  # the over-fetch is genuinely load-bearing
     assert r16 >= 0.85, r16            # and recovers the bulk of the exact top-k
     await store.close()

@@ -12,7 +12,8 @@ engram matches the quality of a well-tuned hybrid(dense + BM25) + rerank pipelin
   *and* the Neo4j backend on single-hop and multi-hop BEIR (bootstrap CIs + paired
   sign tests). No quality-superiority claims — just verified parity.
 - **Embedded, no server.** The `engramdb` backend runs **in-process**: the fastest
-  backend at every scale, with **~32× less vector memory** (b1 quantization) and
+  backend at every scale, with a **~32× smaller vector index** (b1 quantization;
+  the full-precision vectors it rescores with stay in memory) and
   **~2× faster multi-hop** than Neo4j running its former PPR default (since
   removed for everyone) — at the same quality.
 - **Pluggable store.** Or run the identical pipeline on **Neo4j** (graph + GDS) or
@@ -268,8 +269,8 @@ cp .env.example .env          # fill in your endpoint URLs
 
 # 2. base mode (the default): the API on the EMBEDDED engramdb store.
 #    No database service at all — the store runs in-process, persisted to a
-#    named volume, fastest at every scale (ENGRAMDB_QUANTIZATION=b1 cuts
-#    vector memory ~32× at parity quality).
+#    named volume, fastest at every scale (ENGRAMDB_QUANTIZATION=b1 makes
+#    the vector index ~32× smaller at parity quality).
 docker compose up -d --build
 ```
 
@@ -364,8 +365,10 @@ document's current `sources`.
 | `POST /documents` | ingest: chunk → metadata (keywords + summary, no LLM by default) → 3× embed → graph |
 | `GET /documents` | list what's in the library |
 | `DELETE /documents/{id}` | forget a document: every chunk, its edges, and orphaned keywords |
+| `POST /documents` with `supersede_key` | the same, and retire every older document that stated the previous value of that key |
 | `POST /documents/{id}/invalidate` | mark a document superseded (non-destructive): default searches stop surfacing it; re-ingest reinstates |
 | `POST /search` | the full nine-step pipeline above |
+| `POST /search` with `as_of` | the same, over the knowledge as it was at that moment |
 | `POST /graph/entities` | load typed domain entity nodes (key + properties) |
 | `POST /graph/relations` | load typed relations between entity nodes |
 | `POST /communities/rebuild?reports=true` | cluster the corpus into themes + LLM reports (Neo4j+GDS) |
@@ -420,7 +423,7 @@ ENGRAM_API_BASE=http://localhost:8088 python -m engram.mcp_server   # stdio
 ```
 
 It exposes `search`, `get_chunk_context`, `list_documents`, `search_themes`,
-`mark_used` and `invalidate_document` as MCP tools (a thin proxy over the HTTP API above — same store, same
+`mark_used`, `add_document` and `invalidate_document` as MCP tools (a thin proxy over the HTTP API above — same store, same
 pipeline). engram does not generate answers; it feeds the calling agent perfect
 context.
 
@@ -489,10 +492,28 @@ memory write-path handles both:
   `POST /documents/{id}/invalidate` (or the MCP `invalidate_document` tool)
   marks the document superseded **without deleting it**: default searches stop
   surfacing it, `tuning {"include_invalidated": true}` reads it back for audit,
-  and re-ingesting the same id reinstates it. The prune runs after the candidate
-  pool is built, so if you supersede *densely* (many near-identical versions of
-  one fact), raise `INVALIDATION_OVERFETCH` so the still-valid replacement isn't
-  starved out of the pool by its own superseded neighbors.
+  and re-ingesting the same id reinstates it. A fact with a long history does not
+  hide its current version: a channel crowded by superseded hits is read deeper.
+- **Facts that change (`supersede_key`).** Name the thing a document states the
+  current value of, and engram retires the previous statement itself:
+
+  ```bash
+  curl -X POST localhost:8088/documents -H "Content-Type: application/json" -d '{
+    "text": "Alice works at Initech.", "source": "chat:42",
+    "supersede_key": "user:alice/employer"}'
+  ```
+
+  Every other valid document with the same key (within the tenant) is marked
+  superseded, with `superseded_by` pointing to the new one in `GET /documents`.
+  The key decides, not a similarity score: "works at Acme" and "works at Initech"
+  are near-identical vectors, and so are two paraphrases that agree. Without a
+  `document_id`, the id is a hash of key and text, so every statement keeps its own
+  period of validity, even when a value returns ("open", "closed", "open" again).
+- **Point-in-time reads (`as_of`).** `{"query": "...", "as_of":
+  "2026-03-01T00:00:00Z"}` searches what was stored and valid at that moment.
+  This is the time engram *learned* something, not when it became true in the
+  world. Re-ingesting a `document_id` of your own replaces its text and date, so its
+  earlier version is not kept; for history, use a `supersede_key` without one.
 
 Handy scripts once `.env` is filled in (all run inside the api container):
 
@@ -554,7 +575,7 @@ a default that reproduces the pipeline above, so nothing moves until you opt in.
 | **Router** | auto-pick a preset per query (`heuristic` built in), or off | register on `ROUTERS`, set `ROUTER_STRATEGY` |
 | **Reranker** | a different cross-encoder/provider, the cheap `colbert` late-interaction option, or off | register on `RERANKERS`, set `RERANKER_STRATEGY` / `RERANKER_ENABLED` |
 | **Graph profile** | project domain entity nodes/relations into the community-detection graph | `GRAPH_PROFILE` JSON |
-| **Store backend** | the embedded **engramdb** (default — in-process, fastest, b1 32× memory), Neo4j, or PostgreSQL + pgvector | `ENGRAM_MODE` (`base`/`graph`/`postgres`), or register on `STORES` + `STORE_BACKEND` |
+| **Store backend** | the embedded **engramdb** (default — in-process, fastest, b1 = 32× smaller index), Neo4j, or PostgreSQL + pgvector | `ENGRAM_MODE` (`base`/`graph`/`postgres`), or register on `STORES` + `STORE_BACKEND` |
 
 Two capabilities make *special graphs* (not just documents) first-class:
 
@@ -599,8 +620,8 @@ baseline *and* the Neo4j backend — bootstrap CIs + paired sign tests, the
 difference is within noise. It beats naive single-vector RAG and BM25 clearly. The
 **win is performance**: the embedded `engramdb` backend delivers that same quality
 as the fastest backend at every scale, **~2× faster multi-hop** than Neo4j running
-its former PPR default (since removed project-wide), at **~32× less vector
-memory** (b1) — in a single in-process library, no server.
+its former PPR default (since removed project-wide), with a **~32× smaller vector
+index** (b1) — in a single in-process library, no server.
 
 Methodology: same datasets / embedder / reranker / metrics across every system, so
 the comparison isolates the pipeline, not the models. Full study + every table:

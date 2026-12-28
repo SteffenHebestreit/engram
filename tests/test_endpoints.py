@@ -36,6 +36,8 @@ def test_never_reports_a_credential():
     assert public_url("https://user:secret@api.example.com:8443/v1?api_key=abc#frag") == "https://api.example.com:8443/v1"
     assert public_url("http://[fd00::5]:1234/v1") == "http://[fd00::5]:1234/v1"
     assert public_url("http://models.lan:notaport/v1") == "http://models.lan/v1"
+    for broken in ("user:secret@host.lan/v1", "//", "models.lan:1234/v1", "http://[secret", "secret"):
+        assert public_url(broken) == "invalid url"
     rows = model_endpoints(Settings(embedding_api_base="https://k:s@emb.example.com/v1", embedding_api_key="sk-secret"))
     assert "secret" not in repr(rows) and "sk-" not in repr(rows)
 

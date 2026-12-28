@@ -51,3 +51,25 @@ def test_no_content_lost():
     joined = " ".join(chunks)
     for sentence in sentences:
         assert sentence in joined
+
+
+def test_text_without_sentence_ends_is_still_split():
+    """Tables, logs, transcripts: used to become one chunk of any size."""
+    rows = [f"row {i} | value {i * 3} | ok" for i in range(800)]
+    words = [f"word{i}" for i in range(4000)]
+    for text, units in (("\n".join(rows), rows), (" ".join(words), words)):
+        chunks = chunk_text(text, 1800, 0)
+        assert len(chunks) > 10
+        assert max(map(len, chunks)) <= 1800
+        joined = " ".join(chunks)
+        assert all(u in joined for u in units)  # nothing lost or cut in half
+    assert chunk_text("\n".join(rows), 1800, 0)[0].startswith("row 0 | value 0 | ok\nrow 1")
+    blob = chunk_text("x" * 5000, 1800, 0)
+    assert max(map(len, blob)) <= 1800 and sum(map(len, blob)) == 5000
+
+
+def test_long_sentence_between_normal_ones_keeps_its_neighbours():
+    text = "Intro sentence. " + "token " * 700 + "end. Closing sentence."
+    chunks = chunk_text(text, 1000, 0)
+    assert max(map(len, chunks)) <= 1000
+    assert chunks[0].startswith("Intro sentence.") and chunks[-1].endswith("Closing sentence.")

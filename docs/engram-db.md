@@ -358,8 +358,10 @@ change these deltas.
   single-process store with in-memory vector (brute-force cosine), BM25 (inverted
   index over text+summary+context → contextual BM25), **native-adjacency** graph
   (NEXT_CHUNK + keyword, no SQL self-join), **decay only (no PPR)**, plus
-  multi-tenancy / recency / sparse / near-dup / feedback. Optional pickle snapshot
-  (`ENGRAMDB_PATH`). Community synthesis + structured-entity graph deliberately
+  multi-tenancy / recency / sparse / near-dup / feedback. Persistence via
+  `ENGRAMDB_PATH`. *(The storage core was reworked since; see
+  [Storage core](#storage-core-persistence-exact-search-and-scoped-recall) at the
+  end.)* Community synthesis + structured-entity graph deliberately
   omitted. Runs the full pipeline + passes an in-process test suite (no server).
 ### Prototype benchmark — Engram-DB is the **fastest backend at every scale** (quality tied)
 
@@ -437,14 +439,17 @@ speed win does not cost quality.
   So the whole quant ladder — f16 (½×) / i8 (¼×) / **b1 (1/32×)** — is quality-safe;
   b1 is the deep memory moat for very large / unbounded corpora. (Naive 1-bit
   hamming *without* the rescore is not quality-safe — the rescore is what makes it
-  work; covered by `test_b1_quantization_preserves_ranking`.)
+  work; covered by `test_b1_quantization_preserves_ranking`.) *Since then: with
+  small scopes and up to `ENGRAMDB_ANN_THRESHOLD` chunks search is exact whatever
+  the setting, and the b1 shortlist is 64 × k; see
+  [Storage core](#storage-core-persistence-exact-search-and-scoped-recall).*
 - **Remaining levers (both production-hardening, no quality dimension):**
   (1) **block-max / WAND BM25** — the one scaling bottleneck left is the BM25
   fulltext (vector is now sub-ms), but it's mostly a *synthetic-query artifact*
   (profiler terms are super-common → huge postings; real queries are selective),
   so it's deferred until a real corpus shows it matters. (2) **on-disk / mmap
-  segment format** — moves the chunk embeddings out of core (today: in-memory +
-  optional pickle snapshot); design + decision at the end of this doc.
+  segment format** — moves the chunk embeddings out of core (today: in-memory,
+  persisted by journal + snapshot); design + decision below.
   *(The real-model quality run + the b1 memory tier are done — see below.)*
 
 ### Real production-model head-to-head (bge-m3 + bge-reranker-v2-m3, RTX 4080)
@@ -555,8 +560,8 @@ Two conclusions, both honest:
 
 ## On-disk segment format — design + decision
 
-**What it is.** Today engramdb is in-memory with an optional whole-store pickle
-snapshot (`ENGRAMDB_PATH`). The vector *cache* is already lean (b1 = 32× smaller
+**What it is.** Today engramdb is in-memory, persisted by a journal and a
+whole-store snapshot (`ENGRAMDB_PATH`). The vector *cache* is already lean (b1 = 32× smaller
 than f32), but the **chunk embeddings stay resident** (MMR/dedup read them), so RAM
 still scales with corpus × dim. The production format moves them out of core:
 
@@ -581,3 +586,71 @@ and benchmarked against a **>RAM corpus**, where its benefit is measurable and i
 correctness is exercised at scale, rather than rushed in blind. Everything that is
 **quality-relevant and verifiable here** (real-model parity; the full quant ladder
 f16/i8/b1) is implemented, verified, and shipped.
+
+## Storage core: persistence, exact search and scoped recall
+
+The storage core was reworked after probes of the prototype found that it lost data
+on a crash and lost hits in scoped searches. Code:
+[store_engramdb.py](../engram/stores/store_engramdb.py),
+[engramdb_index.py](../engram/stores/engramdb_index.py),
+[engramdb_journal.py](../engram/stores/engramdb_journal.py).
+
+**Persistence.** A write is appended to `<path>.journal` (length, CRC, fsync) before
+it is applied in memory. The journal is folded into the snapshot at start, at
+shutdown, and while running once it exceeds both 256 MB and twice the snapshot. The
+snapshot is written to a temp file and renamed. A generation number ties each
+journal to its snapshot, so a crash between the two steps does not replay writes
+twice. What cannot be read (the torn tail of a crash, a journal beside a restored
+older snapshot) is kept as `<path>.journal.unread`. When the disk is full, writes are
+refused and nothing acknowledged is lost. `<path>.lock` admits one process. Writes
+wait for the disk in a thread, one after another; searches go on meanwhile and see a
+write once it is durable. Each write costs one fsync: 4 ms on the development machine,
+15 ms in its busy Docker VM.
+
+**Vector search.** Exact up to `ENGRAMDB_ANN_THRESHOLD` chunks. Beyond it a usearch
+graph is built in a worker thread; it never changes afterwards. Rows written since,
+and rows the graph cannot reach, form a tail that is scanned exactly and merged in.
+A new graph is built once that tail and the dead entries outgrow the threshold and a
+fifth of the corpus.
+
+The unreachable rows matter: usearch inserts in parallel, and on 8,774 real BGE-M3
+vectors 72 (0.8 %) ended up without a link leading to them. No search effort finds
+those. Inserting serially avoids it but takes ten times as long, so every vector is
+looked up once after the build instead.
+
+**Scoped search.** A scope (`tenant_id`, `sources`, `as_of`) of up to the threshold is
+scanned exactly. A larger one goes through the graph, and is scanned exactly if that
+leaves it short.
+
+**BLAS threads.** Scans run their matrix products on one BLAS thread. By default
+OpenBLAS starts one per core for each product, and handing over blocks this small
+costs far more than computing them: in a 24-core Linux container a scan of 16k rows
+took 200 ms that way and takes 3 ms on one thread.
+
+**Quantization.** The full-precision rows always stay in memory; the setting decides
+what the graph adds on top. Graph hits are rescored with those rows, so i8 now ranks
+like f16. b1 builds no graph and scans one bit per dimension. Its shortlist is now
+64 × k. Measured on real BGE-M3 vectors (Linux, k = 12):
+
+| above the threshold | memory on top of the rows | recall@12 | per channel |
+|---|---|---|---|
+| exact scan, 52.6k rows | none | 1.000 | 7.6–8.2 ms |
+| f16, 52.6k rows | ½× | 0.992 | 1.6 ms |
+| i8, 52.6k rows | ¼× | 0.991 | 1.6 ms |
+| b1, 52.6k rows | 1/32× | 0.990 | 2.7 ms |
+
+(8,774 of these rows are real SciFact and NFCorpus passages, the others are copies
+with noise added, at about 0.85 cosine to the original.) On Windows the usearch
+package has no SIMD code for f16; f32 is about five times as fast there.
+
+**Before and after** (0.9.0 against this version):
+
+| | 0.9.0 | now |
+|---|---|---|
+| whole `search()`, SciFact, instant model endpoints (Linux container) | 12–14 ms | 6–7 ms |
+| first search after a write, same setup | 630–940 ms | 12–17 ms |
+| recall@10 of the vector channels, 1.5k SciFact documents | 0.957 | 1.000 |
+| recall@12 in a scope of 0.12 / 0.5 / 2 / 10 % of 10k chunks | 0.01 / 0.04 / 0.17 / 0.81 | 1.00 |
+| BM25 over 20k chunks, common / mixed words (Windows) | 36 / 20 ms | 1.2 / 0.3 ms |
+| memory for 6k chunks × 3 vectors after a search (Windows) | 193 MB | 123 MB |
+| acknowledged writes lost when the process is killed | all since start | none |

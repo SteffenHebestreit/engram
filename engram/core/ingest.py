@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import time
 from typing import TYPE_CHECKING
 
 import httpx
@@ -9,13 +10,17 @@ from .channels import get_channel_source, resolve_vector_channels
 from .chunking import get_chunker
 from .embeddings import embed_texts
 from .llm import ExtractionResult, generate_chunk_context, get_extractor
+from .registry import supports
 
 if TYPE_CHECKING:
     from ..stores.store import Store
 
 
 def compute_document_id(
-    text: str, explicit: str | None = None, tenant_id: str | None = None
+    text: str,
+    explicit: str | None = None,
+    tenant_id: str | None = None,
+    supersede_key: str | None = None,
 ) -> str:
     """Stable identifier for a document.
 
@@ -33,15 +38,29 @@ def compute_document_id(
     `document_id` would collide — the second ingest would delete and replace the
     first tenant's document. Namespacing keeps each tenant's id space disjoint, so
     the recompute-to-delete story still holds (pass the same `tenant_id`).
+
+    A `supersede_key` is hashed along with the text: "Berlin" as Alice's city and as
+    Bob's are two statements, and replacing one must not touch the other.
     """
     base = ""
     if explicit:
         base = explicit.strip()
     if not base:
-        base = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        key = (supersede_key or "").strip()
+        content = f"{key}\x1f{text}" if key else text
+        base = hashlib.sha256(content.encode("utf-8")).hexdigest()
     if tenant_id:
         return f"{tenant_id}:{base}"
     return base
+
+
+def _namespaced_key(key: str | None, tenant_id: str | None) -> str | None:
+    """The stored form of a supersede key: disjoint per tenant (the separator
+    cannot occur in sane ids, unlike ":")."""
+    key = (key or "").strip()
+    if not key:
+        return None
+    return f"{tenant_id or ''}\x1f{key}"
 
 
 async def ingest_document(
@@ -52,6 +71,7 @@ async def ingest_document(
     source: str = "",
     document_id: str | None = None,
     tenant_id: str | None = None,
+    supersede_key: str | None = None,
 ) -> tuple[str, int, list[str]]:
     """Full ingestion pipeline: chunk -> LLM metadata -> 3x embeddings -> graph.
 
@@ -60,16 +80,46 @@ async def ingest_document(
     it in, so it can always be cleaned up (no document can sit unreferenced and
     leave chunks orphaned). Re-ingesting the same id replaces the previous
     version (its chunks, edges and orphaned keywords are removed first).
+
+    `supersede_key` names the one thing this document states the current value of
+    ("user:alice/employer"). Every other valid document with the same key (within
+    the tenant) is then marked superseded by this one — deterministic, no LLM and
+    no similarity threshold, which cannot tell an update from a paraphrase.
     """
     source = source.strip()
     if not source:
         raise ValueError("a non-empty source is required")
 
     settings = get_settings()
-    doc_id = compute_document_id(text, document_id, tenant_id)
+    doc_id = compute_document_id(text, document_id, tenant_id, supersede_key)
     content_addressed = document_id is None
+    key = _namespaced_key(supersede_key, tenant_id)
+    if key and not supports(store, "supersede_documents"):
+        raise NotImplementedError("this store does not support supersede_key")
 
     existing = await store.get_document(doc_id)
+    if key and content_addressed and existing is not None:
+        # a statement made before. If it is not the current one, it gets a new id
+        # ("<id>@<time>"): saving over the old document would erase the period in
+        # which it was valid, and with it the history `as_of` reads
+        current = [
+            d for d in await store.documents_with_key(key)
+            if d == doc_id or d.startswith(f"{doc_id}@")
+        ]
+        doc_id = current[0] if current else f"{doc_id}@{time.time_ns():x}"
+        existing = await store.get_document(doc_id)
+    # tenant ids may themselves contain ":" ("swarm1:alice"), so two tenants can
+    # still arrive at one namespaced id. Never let one replace the other's document.
+    # (Without chunks, after an ingest that broke off, its tenant is not known.)
+    if (
+        existing is not None
+        and existing["chunk_count"]
+        and existing.get("tenant_id", tenant_id) != tenant_id
+    ):
+        raise ValueError(f"document id {doc_id!r} belongs to another tenant")
+    # a new version of a keyed document stays its key's statement
+    if existing is not None and key is None:
+        key = existing.get("supersede_key")
 
     # fast path: the same content is already ingested (the id is the text hash),
     # so the chunks are identical — just register this source instead of
@@ -82,6 +132,8 @@ async def ingest_document(
     if existing is not None and content_addressed:
         if not await store.invalidated_documents([doc_id]):
             await store.add_document_source(doc_id, source)
+            if key:
+                await store.supersede_documents(doc_id, key)
             return doc_id, existing["chunk_count"], existing["keywords"]
 
     chunker = get_chunker(settings.chunk_strategy)
@@ -242,9 +294,13 @@ async def ingest_document(
     # idempotent re-ingest: drop any previous version of this id (chunks,
     # edges, orphaned keywords) right before writing the new one, so a
     # re-ingested document never leaves stale nodes behind
-    if existing is not None:
+    # (a store that swaps versions atomically does this inside save_document)
+    if existing is not None and not getattr(store, "replaces_on_save", False):
         await store.delete_document(doc_id)
     await store.save_document(doc_id, title, sources, chunk_rows)
+    # only once the new version is stored: a failed ingest supersedes nothing
+    if key:
+        await store.supersede_documents(doc_id, key)
 
     all_keywords = sorted({kw.lower() for m in metadata for kw in m.keywords})
     return doc_id, len(chunks), all_keywords

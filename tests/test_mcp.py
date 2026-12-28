@@ -82,6 +82,8 @@ async def test_proxy_chunk_context_gets_context(monkeypatch):
     assert method == "GET"
     assert url.endswith("/chunks/c/context")
     assert params == {"before": 1, "after": 3}
+    await mcp_server.proxy_chunk_context("c", include_invalidated=True)
+    assert record[1][2] == {"before": 2, "after": 2, "include_invalidated": True}
 
 
 async def test_proxy_search_themes(monkeypatch):
@@ -112,7 +114,26 @@ async def test_proxy_mark_used_omits_query_id(monkeypatch):
     assert record[0][2] == {"query": "q", "used_chunk_ids": ["a"]}  # no query_id key
 
 
-def test_build_server_registers_tools():
+async def test_build_server_registers_tools():
     pytest.importorskip("mcp")  # only when the optional MCP dep is installed
-    server = mcp_server.build_server()
-    assert server is not None
+    tools = {t.name: t for t in await mcp_server.build_server().list_tools()}
+    assert set(tools) == {
+        "search", "get_chunk_context", "list_documents", "search_themes",
+        "mark_used", "add_document", "invalidate_document",
+    }
+
+
+async def test_proxy_add_document_sends_only_what_is_set(monkeypatch):
+    record = []
+    _patch_client(monkeypatch, {"document_id": "d"}, record)
+    await mcp_server.proxy_add_document("t", "s", supersede_key="k")
+    method, url, body = record[0]
+    assert method == "POST" and url.endswith("/documents")
+    assert body == {"text": "t", "source": "s", "title": "", "supersede_key": "k"}
+
+
+async def test_proxy_search_passes_as_of(monkeypatch):
+    record = []
+    _patch_client(monkeypatch, {"results": []}, record)
+    await mcp_server.proxy_search("q", as_of="2026-03-01T00:00:00Z")
+    assert record[0][2]["as_of"] == "2026-03-01T00:00:00Z"

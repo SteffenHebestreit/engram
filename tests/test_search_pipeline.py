@@ -314,7 +314,7 @@ async def test_invalidation_overfetch_deepens_channel_fetch(monkeypatch):
     assert (await run(invalidation_overfetch=3, include_invalidated=True))["vector"] == 10
 
 
-async def test_invalidation_overfetch_rescues_starved_valid_replacement(monkeypatch):
+async def test_superseded_hits_do_not_starve_the_valid_replacement(monkeypatch):
     # Two chunks of a SUPERSEDED doc outrank the valid replacement and fill a
     # shallow top_k window; the post-pool invalidation prune then empties the pool
     # unless the fetch was deepened enough to also reach the valid chunk.
@@ -355,9 +355,9 @@ async def test_invalidation_overfetch_rescues_starved_valid_replacement(monkeypa
         monkeypatch.setattr(search_mod, "get_settings", lambda: settings)
         return {r.chunk_id for r in await search_mod.search(Neo4jStore(None), None, "q")}
 
-    # shallow fetch: the two superseded chunks fill top_k=2, the prune empties the
-    # pool, and the valid replacement is starved out entirely
-    assert await run(1) == set()
+    # the two superseded chunks fill top_k=2; the channel is re-read deeper instead
+    # of returning an empty result
+    assert await run(1) == {"V"}
     # deepened fetch: V is pulled in, survives the prune, and surfaces
     assert await run(3) == {"V"}
 
@@ -368,6 +368,20 @@ async def test_tuning_overrides_search_shaping(patched):
         Neo4jStore(None), None, "test query", tuning={"final_top_k": 2}
     )
     assert [r.chunk_id for r in results] == ["B", "A"]
+
+
+async def test_channel_weighted_zero_is_not_read(patched, monkeypatch):
+    read = []
+    fake = graph.vector_search
+
+    async def recording(driver, index_name, *args, **kwargs):
+        read.append(index_name)
+        return await fake(driver, index_name, *args, **kwargs)
+
+    monkeypatch.setattr(graph, "vector_search", recording)
+    tuning = {"summary_channel_weight": 0, "keywords_channel_weight": 0}
+    assert await search_mod.search(Neo4jStore(None), None, "q", tuning=tuning)
+    assert read == ["chunk_content_idx"]
 
 
 async def test_tuning_rejects_non_tunable_field(patched):

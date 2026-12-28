@@ -60,7 +60,7 @@ app = FastAPI(title="engram", version=__version__, lifespan=lifespan)
 @app.get("/health")
 async def health():
     """Liveness, plus where engram sends text: every configured model endpoint (role, base URL without
-    credentials, model) and how many plugins loaded (a plugin may call endpoints of its own, which
+    credentials, model) and how many plugins are installed (a plugin may call endpoints of its own, which
     cannot be listed). A client that may only send data to approved hosts judges these."""
     await app.state.store.verify_connectivity()
     return {
@@ -81,9 +81,12 @@ async def ingest(req: IngestRequest):
             req.source,
             req.document_id,
             req.tenant_id,
+            req.supersede_key,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except NotImplementedError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
     return IngestResponse(document_id=doc_id, chunk_count=chunk_count, keywords=keywords)
 
 
@@ -205,10 +208,13 @@ async def search_endpoint(req: SearchRequest):
             req.tuning,
             req.tenant_id,
             req.sources,
+            req.as_of,
         )
     except ValueError as exc:
         # e.g. a non-tunable field in req.tuning
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except NotImplementedError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
     top, gap = retrieval_confidence([r.rerank_score for r in results])
     return SearchResponse(
         query=req.query,

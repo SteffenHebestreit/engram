@@ -493,6 +493,46 @@ already ships.)*
 
 ---
 
+## Benchmark 1h — do the summary/keywords vector channels earn their cost?
+
+By default a chunk is embedded three times: its text, its lead sentence and its YAKE
+keywords. `bench/channel_depth.py` runs the real `search()` with 1, 2 and 3 of these
+channels (BM25 and the keyword graph stay on in all of them) at several rerank
+depths. Production stack, SciFact + NFCorpus, 623 queries, every (query, document)
+pair scored once so that all rows are judged by identical scores.
+
+| nDCG@10 (SciFact / NFCorpus) | 3 channels (default) | 2 channels | content only |
+|---|---|---|---|
+| fetch 12, rerank 15 (default) | 0.7291 / 0.3260 | 0.7352 / 0.3295 | **0.7514 / 0.3384** |
+| fetch 12, rerank 30 | 0.7430 / 0.3389 | 0.7491 / 0.3439 | 0.7476 / 0.3437 |
+| fetch 30, rerank 30 | 0.7359 / 0.3358 | 0.7358 / 0.3402 | 0.7504 / 0.3436 |
+| fetch 30, rerank 50 | 0.7426 / 0.3401 | 0.7474 / 0.3440 | 0.7455 / 0.3443 |
+
+| paired Δ nDCG@10, both datasets | Δ | 95% CI | sign-p |
+|---|---|---|---|
+| content only − 3 channels, at the default depth | +0.0172 | [+0.0084, +0.0278] | 0.09 |
+| content only − 3 channels, fetch 12, rerank 30 | +0.0047 | [−0.0014, +0.0110] | 0.14 |
+| 3 channels: rerank 30 − rerank 15 | +0.0134 | [+0.0053, +0.0232] | 0.47 |
+
+**Content only is at least as good at every depth, for a third of the embeddings and
+vector memory.** Hits that match only by keyword list or lead sentence take places in
+a shortlist of 15 that better passages need. A deeper rerank repairs that, at twice
+the reranker calls (5 ms per pair here); dropping the channels does it for free. The
+gain comes from a minority of queries with large improvements (hence a clear CI and a
+sign test that is not significant), so read it as "not worse, and cheaper".
+
+To use it: `SUMMARY_CHANNEL_ENABLED=false` and `KEYWORDS_CHANNEL_ENABLED=false` on a
+fresh store. On an existing one, `SUMMARY_CHANNEL_WEIGHT=0` and
+`KEYWORDS_CHANNEL_WEIGHT=0` give the same search without re-ingesting. The default is
+unchanged, because it is part of the schema signature: existing stores would refuse to
+start.
+
+*Scope: one strong embedder, short documents (one chunk each), statistical metadata.
+LLM-written summaries, long documents or a weak embedder may differ; measure with
+`POST /eval` on your own corpus.*
+
+---
+
 ## Benchmark 2 — Multi-hop retrieval (HotpotQA)
 
 The turf graph-RAG systems (HippoRAG, GraphRAG) compete on: questions whose
@@ -610,7 +650,7 @@ quality differentiator.
   (MiniLM +1.7/+1.9). It's a robustness floor, not a benchmark win.
 - **The real, robust quality lever is the reranker** (+3–4 nDCG@10, every system);
   engram's genuine edges are **performance** (embedded engramdb, fastest backend,
-  b1 32× memory) and the **operational/agent-memory layer**, not a benchmark crown.
+  b1 = 32× smaller index) and the **operational/agent-memory layer**, not a benchmark crown.
 
 ## Caveats (so the numbers are trustworthy)
 

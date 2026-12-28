@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from ..core.registry import Registry
+from ..core.registry import Registry, optional
 
 if TYPE_CHECKING:
     from ..config import Settings
@@ -179,6 +179,26 @@ class Store(Protocol):
         default-valid reads can drop superseded documents; a backend without
         invalidation support simply returns an empty set."""
         return set()
+
+    @optional
+    async def documents_with_key(self, key: str) -> list[str]:
+        """Ids of the currently valid documents holding a supersede key."""
+        raise NotImplementedError("this store does not support supersede_key")
+
+    @optional
+    async def supersede_documents(self, doc_id: str, key: str) -> list[str]:
+        """Make `doc_id` the current holder of `key`: every other still-valid
+        document holding it is marked invalidated as of this document's creation,
+        with `superseded_by = doc_id`. Returns the superseded ids. The key is the
+        whole decision — an exact match, already namespaced by tenant."""
+        raise NotImplementedError("this store does not support supersede_key")
+
+    @optional
+    async def documents_valid_at(self, timestamp: float) -> list[str]:
+        """Ids of the documents that were stored and not invalidated at a point in
+        time (epoch seconds; created <= t < invalidated) — the resolver behind
+        SearchRequest.as_of. Transaction time: when engram learned it."""
+        raise NotImplementedError("this store does not support as_of")
 
     async def record_feedback(
         self,

@@ -111,3 +111,14 @@ async def test_colbert_endpoint_down_returns_none(monkeypatch):
     )
     client = _Client(exc=httpx.ConnectError("colbert down"))
     assert await rerank_mod.rerank_colbert(client, "q", ["a"]) is None
+
+
+async def test_unscored_texts_rank_last_with_logit_scores(monkeypatch):
+    """A server-side top_n leaves texts out; 0.0 would put them above every
+    negative logit."""
+    monkeypatch.setattr(rerank_mod, "get_settings", lambda: Settings(reranker_format="jina"))
+    resp = _Resp(payload={"results": [
+        {"index": 2, "relevance_score": -1.5}, {"index": 0, "relevance_score": -4.0}]})
+    assert await rerank_mod.rerank(_Client(resp=resp), "q", ["a", "b", "c"]) == [-4.0, -4.0, -1.5]
+    nothing = _Client(resp=_Resp(payload={"results": []}))
+    assert await rerank_mod.rerank(nothing, "q", ["a"]) is None

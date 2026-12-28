@@ -12,9 +12,17 @@ from ..config import Settings
 
 
 def public_url(url: str) -> str:
-    """scheme://host[:port]/path of ``url``: no user info, query or fragment (they may carry a secret)."""
-    parts = urlsplit(url.strip())
-    host = parts.hostname or ""
+    """scheme://host[:port]/path of ``url``: no user info, query or fragment (they may carry a secret).
+
+    A URL without a readable host ("user:secret@host/v1", its scheme forgotten) is reported as
+    "invalid url": which part of it is a secret cannot be told."""
+    try:
+        parts = urlsplit(url.strip())
+        host = parts.hostname
+    except ValueError:
+        host = None
+    if not host:
+        return "invalid url"
     if ":" in host:  # an IPv6 literal goes back into brackets
         host = f"[{host}]"
     try:

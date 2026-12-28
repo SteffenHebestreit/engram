@@ -129,7 +129,7 @@ overrides the mode.
 |---|---|---|
 | Neo4j | `neo4j` (mode `graph`) | graph + vector in one store; structured-entity ingest; GDS-backed community synthesis |
 | pgvector | `pgvector` (mode `postgres`) | PostgreSQL + pgvector: vector (HNSW/cosine) + fulltext (`tsvector`) + sequence/keyword siblings |
-| Engram-DB | `engramdb` (mode `base` — **the default**) | **Embedded, no server** ([engram/stores/store_engramdb.py](../engram/stores/store_engramdb.py)): in-process vector + BM25 + **native-adjacency** graph (NEXT_CHUNK / keyword) + decay. Purpose-built from the evaluation — only the parts that pull their weight, none of the overhead. Prototype: brute-force ANN + optional pickle snapshot (`ENGRAMDB_PATH`); **no** community synthesis or structured-entity graph. See [engram-db.md](engram-db.md). |
+| Engram-DB | `engramdb` (mode `base` — **the default**) | **Embedded, no server** ([engram/stores/store_engramdb.py](../engram/stores/store_engramdb.py)): in-process vector + BM25 + **native-adjacency** graph (NEXT_CHUNK / keyword) + decay. Purpose-built from the evaluation — only the parts that pull their weight, none of the overhead. Exact vector search up to `ENGRAMDB_ANN_THRESHOLD` chunks, an ANN graph beyond; durable via journal + snapshot (`ENGRAMDB_PATH`); **one process per path**; **no** community synthesis or structured-entity graph. See [engram-db.md](engram-db.md). |
 
 All share the exact same retrieval pipeline and scoring math; they differ only in
 capabilities a given backend can't (or deliberately doesn't) provide:
@@ -138,6 +138,17 @@ capabilities a given backend can't (or deliberately doesn't) provide:
   are neo4j-only; on pgvector they return `501 Not Implemented`. Sequence
   (`NEXT_CHUNK` → `seq ± hops`) and keyword (`HAS_KEYWORD` → a
   `chunk_keywords` join table) siblings work on every backend.
+
+A custom backend can also implement these optional parts of the protocol:
+
+- `supersede_documents(doc_id, key)` and `documents_with_key(key)` — enable
+  `supersede_key` on ingest;
+- `documents_valid_at(timestamp)` — enables `as_of` on search;
+- `replaces_on_save = True` — `save_document` swaps an existing document for its
+  new version in one step, so ingest does not delete the old one first.
+
+Without them, a request that uses the field gets `501 Not Implemented`;
+everything else works.
 
 Run the pgvector backend:
 
@@ -194,10 +205,13 @@ touch; a full reflow that shifts every chunk boundary still re-embeds everything
 ingest (0 LLM calls), while keeping the keyword graph and a lead-sentence
 summary. To go all the way to the naive baseline — *one* embedding per chunk —
 also drop the summary/keywords channels with `SUMMARY_CHANNEL_ENABLED=false` /
-`KEYWORDS_CHANNEL_ENABLED=false` (and optionally `METADATA_EXTRACTOR=none`). The
-trade-off vs the yake default: no keyword-sibling graph expansion and no summary
-in the fulltext index, since both derive from that metadata — so content-only is
-opt-in, not the default.
+`KEYWORDS_CHANNEL_ENABLED=false`. With the yake extractor left on, the keyword graph
+and the summary in the fulltext index stay, and search quality measured at least as
+good as with all three channels
+([bench/RESULTS.md, 1h](../bench/RESULTS.md)). `METADATA_EXTRACTOR=none` also saves
+the extraction, but then loses both. On an existing store, set
+`SUMMARY_CHANNEL_WEIGHT=0` / `KEYWORDS_CHANNEL_WEIGHT=0` instead: channels weighted 0
+are not searched, and the schema signature stays the same.
 
 ### Contextual Retrieval
 

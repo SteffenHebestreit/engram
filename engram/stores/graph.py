@@ -97,6 +97,16 @@ async def init_schema(driver: AsyncDriver) -> None:
         await session.run(
             "CREATE INDEX chunk_tenant IF NOT EXISTS FOR (c:Chunk) ON (c.tenant_id)"
         )
+        # every per-document read and write looks chunks up by doc_id (ingest,
+        # re-ingest, the exact scan of a scoped search); without this each one
+        # scanned all chunks
+        await session.run(
+            "CREATE INDEX chunk_doc_id IF NOT EXISTS FOR (c:Chunk) ON (c.doc_id)"
+        )
+        await session.run(
+            "CREATE INDEX document_supersede_key IF NOT EXISTS "
+            "FOR (d:Document) ON (d.supersede_key)"
+        )
         for channel in resolve_vector_channels(settings):
             # OPTIONS does not accept query parameters; dim is an int from config
             # and index/prop names come from trusted config, not user input
@@ -246,7 +256,9 @@ async def vector_search(
     With `tenant_id` (one scope or a scope set — see store_common.tenant_scopes)
     and/or `doc_ids` (the resolved document-level `sources` filter), restricts to
     those scopes — the ANN returns its top-k before the filter, so over-fetch
-    `tenant_overfetch * k` then keep the caller's k."""
+    `tenant_overfetch * k` then keep the caller's k. A scope that small in the
+    corpus that this still comes back short is scanned exactly instead: otherwise
+    most of its matches would be lost, not just reordered."""
     scopes = tenant_scopes(tenant_id)
     fetch_k = scoped_fetch_k(
         k, scopes is not None or doc_ids is not None, get_settings().tenant_overfetch
@@ -270,7 +282,54 @@ async def vector_search(
             docIds=doc_ids,
             k=k,
         )
-        return [dict(record) async for record in result]
+        rows = [dict(record) async for record in result]
+        if len(rows) >= k or (scopes is None and doc_ids is None):
+            return rows
+        return await _exact_scoped_search(
+            session, index_name, embedding, k, scopes, doc_ids
+        )
+
+
+async def _exact_scoped_search(
+    session: Any,
+    index_name: str,
+    embedding: list[float],
+    k: int,
+    scopes: list[str] | None,
+    doc_ids: list[str] | None,
+) -> list[dict[str, Any]]:
+    """Cosine over every chunk in the scope (same [0, 1] score as the index)."""
+    result = await session.run(
+        "SHOW VECTOR INDEXES YIELD name, properties WHERE name = $index "
+        "RETURN properties[0] AS prop",
+        index=index_name,
+    )
+    record = await result.single(strict=False)
+    if record is None:
+        return []
+    # separate predicates, not "$x IS NULL OR ...", so the planner can use the
+    # doc_id / tenant_id index
+    where = ["c[$prop] IS NOT NULL"]
+    if doc_ids is not None:
+        where.append("c.doc_id IN $docIds")
+    if scopes is not None:
+        where.append("c.tenant_id IN $tenants")
+    result = await session.run(
+        f"""
+        MATCH (c:Chunk) WHERE {" AND ".join(where)}
+        WITH c, vector.similarity.cosine(c[$prop], $embedding) AS score
+        ORDER BY score DESC LIMIT $k
+        RETURN c.id AS id, c.doc_id AS doc_id, c.text AS text,
+               c.summary AS summary, c.keywords AS keywords,
+               c.content_embedding AS content_embedding, score
+        """,
+        prop=record["prop"],
+        docIds=doc_ids,
+        tenants=scopes,
+        embedding=embedding,
+        k=k,
+    )
+    return [dict(row) async for row in result]
 
 
 async def nearest_chunks(
@@ -330,7 +389,8 @@ async def fulltext_search(
 
     Scores are Lucene scores (unbounded); callers must normalize before
     fusing with the [0, 1] vector channel scores. With `tenant_id` (one scope or
-    a scope set) and/or `doc_ids`, over-fetch then restrict to those scopes.
+    a scope set) and/or `doc_ids`, over-fetch then restrict to those scopes; a
+    scope left short of k by that is read again without a fetch limit.
     """
     sanitized = sanitize_fulltext_query(query)
     if not sanitized:
@@ -339,10 +399,12 @@ async def fulltext_search(
     fetch_k = scoped_fetch_k(
         k, scopes is not None or doc_ids is not None, get_settings().tenant_overfetch
     )
-    async with driver.session() as session:
+    scoped = scopes is not None or doc_ids is not None
+
+    async def read(session: Any, options: str) -> list[dict[str, Any]]:
         result = await session.run(
-            """
-            CALL db.index.fulltext.queryNodes($index, $q, {limit: $fetch_k})
+            f"""
+            CALL db.index.fulltext.queryNodes($index, $q{options})
             YIELD node, score
             WHERE ($tenants IS NULL OR node.tenant_id IN $tenants)
               AND ($docIds IS NULL OR node.doc_id IN $docIds)
@@ -359,6 +421,12 @@ async def fulltext_search(
             k=k,
         )
         return [dict(record) async for record in result]
+
+    async with driver.session() as session:
+        rows = await read(session, ", {limit: $fetch_k}")
+        if scoped and len(rows) < k:
+            rows = await read(session, "")
+        return rows
 
 
 async def source_document_ids(driver: AsyncDriver, sources: list[str]) -> list[str]:
@@ -477,7 +545,9 @@ async def get_document(driver: AsyncDriver, doc_id: str) -> dict[str, Any] | Non
             MATCH (d:Document {id: $id})
             OPTIONAL MATCH (c:Chunk)-[:PART_OF]->(d)
             RETURN coalesce(d.sources, []) AS sources, count(c) AS chunk_count,
-                   collect(c.keywords) AS keyword_lists
+                   collect(c.keywords) AS keyword_lists,
+                   head(collect(c.tenant_id)) AS tenant_id,
+                   d.supersede_key AS supersede_key
             """,
             id=doc_id,
         )
@@ -491,6 +561,8 @@ async def get_document(driver: AsyncDriver, doc_id: str) -> dict[str, Any] | Non
         "sources": record["sources"],
         "chunk_count": record["chunk_count"],
         "keywords": keywords,
+        "tenant_id": record.get("tenant_id"),
+        "supersede_key": record.get("supersede_key"),
     }
 
 
@@ -549,7 +621,8 @@ async def invalidate_document(driver: AsyncDriver, doc_id: str) -> bool:
     re-ingest (delete + save) creates a fresh node and so reinstates."""
     async with driver.session() as session:
         result = await session.run(
-            "MATCH (d:Document {id: $id}) SET d.invalidated_at = datetime() "
+            "MATCH (d:Document {id: $id}) "
+            "SET d.invalidated_at = coalesce(d.invalidated_at, datetime()) "
             "RETURN d.id AS id",
             id=doc_id,
         )
@@ -573,6 +646,66 @@ async def invalidated_documents(
         return {record["id"] async for record in result}
 
 
+async def documents_with_key(driver: AsyncDriver, key: str) -> list[str]:
+    async with driver.session() as session:
+        result = await session.run(
+            "MATCH (d:Document {supersede_key: $key}) WHERE d.invalidated_at IS NULL "
+            "RETURN d.id AS id ORDER BY id",
+            key=key,
+        )
+        return [record["id"] async for record in result]
+
+
+async def supersede_documents(
+    driver: AsyncDriver, doc_id: str, key: str
+) -> list[str]:
+    """Make `doc_id` the current holder of `key` and close the validity interval of
+    every other valid holder where this one's opens (see Store)."""
+    async with driver.session() as session:
+        result = await session.run(
+            """
+            // one at a time (until commit): two concurrent uploads would not see
+            // each other's key and both stay valid
+            MERGE (lock:EngramMeta {id: $lock})
+            SET lock.superseded_at = datetime()
+            WITH lock
+            MATCH (new:Document {id: $id})
+            SET new.supersede_key = $key
+            WITH new
+            MATCH (old:Document {supersede_key: $key})
+            WHERE old.id <> $id AND old.invalidated_at IS NULL
+            SET old.invalidated_at = CASE
+                    WHEN new.created_at >= old.created_at THEN new.created_at
+                    ELSE datetime() END,
+                old.superseded_by = $id
+            RETURN old.id AS id
+            """,
+            id=doc_id,
+            key=key,
+            lock=SCHEMA_META_ID,
+        )
+        return sorted([record["id"] async for record in result])
+
+
+async def documents_valid_at(driver: AsyncDriver, timestamp: float) -> list[str]:
+    # whole microseconds: truncating the float's fraction would land just before
+    # the instant it names (.506 -> .505999999)
+    seconds, micros = divmod(round(timestamp * 1_000_000), 1_000_000)
+    async with driver.session() as session:
+        result = await session.run(
+            """
+            WITH datetime({epochSeconds: $seconds, nanosecond: $nanos}) AS at
+            MATCH (d:Document)
+            WHERE d.created_at <= at
+              AND (d.invalidated_at IS NULL OR d.invalidated_at > at)
+            RETURN d.id AS id
+            """,
+            seconds=seconds,
+            nanos=micros * 1000,
+        )
+        return [record["id"] async for record in result]
+
+
 async def list_documents(driver: AsyncDriver) -> list[dict[str, Any]]:
     async with driver.session() as session:
         result = await session.run(
@@ -582,7 +715,9 @@ async def list_documents(driver: AsyncDriver) -> list[dict[str, Any]]:
             WITH d, count(c) AS chunk_count
             RETURN d.id AS id, d.title AS title,
                    coalesce(d.sources, []) AS sources,
-                   toString(d.created_at) AS created_at, chunk_count
+                   toString(d.created_at) AS created_at, chunk_count,
+                   toString(d.invalidated_at) AS invalidated_at,
+                   d.superseded_by AS superseded_by
             ORDER BY d.created_at DESC
             """
         )

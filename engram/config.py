@@ -56,10 +56,19 @@ class Settings(BaseSettings):
     # PostgreSQL + pgvector backend (used when store_backend == "pgvector")
     postgres_dsn: str = "postgresql://engram:engram@localhost:5432/engram"
 
-    # Engram-DB embedded backend (store_backend == "engramdb"): optional pickle
-    # snapshot path for persistence; empty = in-memory only (prototype)
+    # Engram-DB embedded backend (store_backend == "engramdb"): snapshot path for
+    # persistence (a `.journal` and a `.lock` file sit next to it); empty =
+    # in-memory only. Single-process: a second process on the same path is refused.
     engramdb_path: str = ""
-    # vector quantization for the ANN index: "f16" (½ memory, verified lossless
+    # fsync every write, so an acknowledged ingest survives power loss. False
+    # leaves flushing to the OS: an app crash still loses nothing, a power cut may
+    # lose the last seconds — worth it only for bulk loads on slow disks.
+    engramdb_fsync: bool = True
+    # chunks up to which vector search is an exact scan (perfect recall, no index
+    # to build; ~2 ms at 20k x 1024). Above it an ANN graph is built in the
+    # background. A search scoped to fewer chunks than this is always exact.
+    engramdb_ann_threshold: int = 20_000
+    # vector quantization for the ANN index (used above the threshold): "f16" (½ memory, verified lossless
     # for ranking — the default), "f32" (exact), "i8" (¼ memory; top-k identical,
     # ~1pt deep-recall dip), "b1" (1/32 memory, binary — implemented via a 2-stage
     # hamming-shortlist + exact-cosine rescore, so the final ranking stays
@@ -275,15 +284,11 @@ class Settings(BaseSettings):
     # True (tunable per request) to include invalidated documents for audit reads.
     include_invalidated: bool = False
 
-    # over-fetch guard for default-valid reads: the invalidation filter runs
-    # POST-pool, so a dense cluster of superseded near-neighbors filling a
-    # channel's top_k_per_index can starve the still-valid replacement out of the
-    # candidate pool. When >1 (and default-valid filtering is active), each channel
-    # fetches this multiple of top_k_per_index before the filter, so enough valid
-    # candidates survive it. 1 = off (byte-identical fetch depth — the default, so
-    # supersession never silently changes retrieval/benchmark behavior); raise it
-    # for supersession-heavy corpora. Only engages when include_invalidated is
-    # False and the store actually supports invalidation.
+    # up-front over-fetch for default-valid reads: each channel fetches this
+    # multiple of top_k_per_index before superseded hits are dropped. Not needed for
+    # correctness — a channel left short is re-read deeper on its own — but in a
+    # supersession-heavy corpus it saves that second read. 1 = off (default). Only
+    # engages when include_invalidated is False and the store supports invalidation.
     invalidation_overfetch: int = 1
 
     # multi-tenant retrieval: when a /search (or ingest) supplies a tenant_id,
@@ -423,7 +428,12 @@ class Settings(BaseSettings):
                 f"non-tunable fields: {sorted(bad)}; "
                 f"tunable: {sorted(SEARCH_TUNABLE_FIELDS)}"
             )
-        return Settings.model_validate({**self.model_dump(), **overrides})
+        # validate the changed fields only: building a new Settings would read the
+        # environment and .env again, on every request
+        tuned = self.model_copy()
+        for name, value in overrides.items():
+            self.__pydantic_validator__.validate_assignment(tuned, name, value)
+        return tuned
 
 
 # fields a caller may override per /search request (search-shaping only — never

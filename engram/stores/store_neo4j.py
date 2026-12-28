@@ -143,6 +143,15 @@ class Neo4jStore:
     async def invalidated_documents(self, doc_ids: list[str]) -> set[str]:
         return await graph.invalidated_documents(self._driver, doc_ids)
 
+    async def documents_with_key(self, key: str) -> list[str]:
+        return await graph.documents_with_key(self._driver, key)
+
+    async def supersede_documents(self, doc_id: str, key: str) -> list[str]:
+        return await graph.supersede_documents(self._driver, doc_id, key)
+
+    async def documents_valid_at(self, timestamp: float) -> list[str]:
+        return await graph.documents_valid_at(self._driver, timestamp)
+
     async def get_near_dup_links(self, chunk_ids: list[str]) -> dict[str, str]:
         return await graph.get_near_dup_links(self._driver, chunk_ids)
 
