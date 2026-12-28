@@ -5,6 +5,11 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-28
+
+Statistical keywords in the language of the documents. No upgrade steps: without
+the new setting, keywords are extracted as in 0.10.0.
+
 ### Added
 - **`KEYWORD_LANGUAGE`: statistical keywords in the language of the documents**
   (`de`, `fr`, `es`, ...; default `en`, as before). The default extractor treated
