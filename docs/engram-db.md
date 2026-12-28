@@ -499,7 +499,9 @@ What the rigorous run establishes — and, honestly, what it does **not**:
    (0.7389 vs 0.7232): on
    SciFact pgvector's tsvector BM25 channel underperforms (it surfaced only 21 of
    the gold hits vs ~273 for engramdb/Neo4j), dragging its fused result *below* even
-   `dense+rerank`. So engramdb matches the **strongest** engram-layer backend.
+   `dense+rerank`. *(Cause found later: that search required every word of the query
+   in one chunk. Fixed after 0.11.0; these numbers are from before.)*
+   So engramdb matches the **strongest** engram-layer backend.
    *(Caveat: engramdb vs Neo4j is two approximate-ANN libraries — usearch vs HNSW —
    so this is "not measurably worse", not evidence engramdb ranks better.)*
 2. **b1 (32× smaller vectors) ties f32** — see the quant section above; verified on

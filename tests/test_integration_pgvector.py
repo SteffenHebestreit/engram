@@ -14,7 +14,7 @@ import hashlib
 import numpy as np
 import pytest
 
-from engram.config import get_settings
+from engram.config import Settings, get_settings
 from engram.core import ingest as ingest_mod
 from engram.core import rerank as rerank_mod
 from engram.core import search as search_mod
@@ -22,6 +22,7 @@ from engram.core.channels import resolve_vector_channels
 from engram.core.chunking import get_chunker
 from engram.core.ingest import compute_document_id
 from engram.core.llm import ExtractionResult
+from engram.stores import store_pgvector
 from engram.stores.store_pgvector import PgvectorStore
 
 SETTINGS = get_settings()
@@ -207,4 +208,51 @@ async def test_near_dup_links_round_trip():
         assert await store.get_near_dup_links(ids) == {f"{doc_id}:0": "canonical:7"}
     finally:
         await store.delete_document(doc_id)
+        await store.close()
+
+
+async def test_word_search_needs_one_word_of_the_question_not_all(monkeypatch):
+    """A question holds words its answer does not. Requiring all of them found
+    nothing for most questions, and for nearly every German one."""
+    store = await _connect_or_skip()
+    monkeypatch.setattr(
+        PgvectorStore, "_settings", staticmethod(lambda: Settings(keyword_language="de,en"))
+    )
+    await store.init_schema()
+
+    def chunk(i: int, text: str) -> dict:
+        embeddings = {
+            ch.embedding_prop: fake_embedding(text) for ch in resolve_vector_channels(SETTINGS)
+        }
+        return {"id": f"words:{i}", "seq": i, "text": text, "summary": "", "keywords": [], "embeddings": embeddings}
+
+    texts = [
+        "Die Zzqdichtung der Zzqpumpe wird jeden Monat geprüft.",
+        "The zzqturbine is checked by the crew, and the zzqpumpe is not.",
+        "Der Himmel ist blau und die Wiese ist nass.",
+        *(f"zzqcommon entry {i}" for i in range(30)),
+        "zzqcommon zzqrare entry",
+    ]
+    try:
+        await store.save_document("words", "t", ["s"], [chunk(i, t) for i, t in enumerate(texts)])
+
+        async def found(query: str) -> list[int]:
+            return [int(h["id"].split(":")[1]) for h in await store.fulltext_search(query, 50) if h["id"].startswith("words:")]
+
+        # chunk 0 has two of the words, chunk 1 one; the filler finds nothing (chunk 2)
+        assert await found("Wie oft wird die Zzqdichtung an der Zzqpumpe gewechselt?") == [0, 1]
+        assert await found("How often is the zzqturbine cleaned?") == [1]
+        # characters with a meaning in tsquery or SQL are only text
+        assert await found("zzqrare's | & ! ( : * <-> \\ '; DROP TABLE chunks; -- 100% %s") == [33]
+        assert await found("?!") == await found("the of and") == []
+
+        # the rarest words are enough once they and the frequent ones match too much
+        assert len(await found("zzqcommon zzqrare")) == 31
+        async with store._pool.connection() as conn:
+            await conn.execute("ANALYZE chunks")
+        monkeypatch.setattr(store_pgvector, "_FULLTEXT_ROWS", 5)
+        assert await found("zzqcommon zzqrare") == [33]
+        assert len(await found("zzqcommon")) == 31  # a single word is always searched for
+    finally:
+        await store.delete_document("words")
         await store.close()
