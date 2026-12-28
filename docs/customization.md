@@ -63,6 +63,13 @@ makes no per-chunk chat call; `default` is the opt-in LLM upgrade (sharper
 abstractive gist, one call per fresh chunk). A domain extractor might pull named
 entities or code symbols instead.
 
+**Documents not in English.** `yake` needs to know the language, or filler words
+become keywords and link unrelated chunks: set `KEYWORD_LANGUAGE` (`de`, `fr`, `es`,
+...; default `en`) before the first ingest. An unknown code is refused at start. It
+is one language per deployment; for a mixed corpus use the LLM extractor. Documents
+already stored keep their keywords until they are deleted and ingested again,
+because an unchanged text is not processed twice.
+
 **A separate small/fast model for the LLM extractor.** Extraction is the
 high-volume, low-difficulty LLM call, so when you run `METADATA_EXTRACTOR=default`
 it pays to point it at a *small* model independent of the strong one used for

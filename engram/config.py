@@ -1,9 +1,10 @@
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .core.channels import VectorChannel
+from .core.keywords import DEFAULT_LANGUAGE, parse_keyword_language
 from .core.profiles import GraphProfile
 
 # ENGRAM_MODE -> the layer-2 store backend it selects (see Settings.engram_mode)
@@ -250,6 +251,18 @@ class Settings(BaseSettings):
     # signature: the default itself changed (default->yake), so guarding on it
     # would trip every existing store on upgrade even when nothing was switched.
     metadata_extractor: str = "yake"
+
+    # language of the ingested texts, for the statistical keywords ("yake", also the
+    # fallback of "default"): "en", "de", "fr", ... With the wrong one, filler words
+    # become keywords and link unrelated chunks. One language per deployment; for
+    # mixed corpora use "default", an LLM needs no setting. Like the extractor itself
+    # it takes effect for newly extracted chunks only.
+    keyword_language: str = DEFAULT_LANGUAGE
+
+    @field_validator("keyword_language")
+    @classmethod
+    def _known_keyword_language(cls, value: str) -> str:
+        return parse_keyword_language(value)
 
     # Contextual Retrieval (Anthropic): at ingest, an LLM writes a short
     # document-situating context per chunk, prepended to the chunk before

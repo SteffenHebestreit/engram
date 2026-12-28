@@ -5,6 +5,17 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- **`KEYWORD_LANGUAGE`: statistical keywords in the language of the documents**
+  (`de`, `fr`, `es`, ...; default `en`, as before). The default extractor treated
+  every text as English, so German filler words ("die", "der pumpe") became keywords
+  and linked unrelated chunks in the graph: 98 % of the keyword links between 2,876
+  German passages (GermanDPR), none with `de`. Ranking did not change measurably
+  (nDCG@10 0.863 and 0.868, 400 queries). An unknown code is refused at start. Set
+  it before the first ingest: stored documents keep their keywords until they are
+  deleted and ingested again. The LLM extractor needs no setting, but uses this one
+  where it falls back to statistical keywords.
+
 ## [0.10.0] - 2026-12-28
 
 The durability and recall release: the embedded store keeps every acknowledged

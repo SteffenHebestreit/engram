@@ -8,6 +8,7 @@ from typing import Protocol
 import httpx
 
 from ..config import get_settings
+from .keywords import keyword_extractor
 from .registry import Registry
 
 log = logging.getLogger(__name__)
@@ -110,9 +111,6 @@ async def extract_nothing(client: httpx.AsyncClient, chunk: str) -> ExtractionRe
     return ExtractionResult(keywords=[], summary="")
 
 
-_yake_extractor = None
-
-
 @EXTRACTORS.register("yake")
 async def extract_yake(client: httpx.AsyncClient, chunk: str) -> ExtractionResult:
     """Statistical keyword extraction (YAKE) — no LLM, no network. The default.
@@ -123,20 +121,11 @@ async def extract_yake(client: httpx.AsyncClient, chunk: str) -> ExtractionResul
     first sentence — all without a generative model, so ingest needs no chat
     endpoint and isn't bottlenecked on per-chunk generation. Switch to `default`
     for an LLM-written abstractive summary (an opt-in quality upgrade).
-    """
-    global _yake_extractor
-    if _yake_extractor is None:
-        try:
-            import yake
-        except ImportError as e:  # yake is the default extractor, so required
-            raise RuntimeError(
-                "The default METADATA_EXTRACTOR='yake' needs the 'yake' package "
-                "(pip install yake, or it ships in requirements.txt). Or set "
-                "METADATA_EXTRACTOR=default (LLM) / 'none' to avoid it."
-            ) from e
 
-        _yake_extractor = yake.KeywordExtractor(lan="en", n=2, top=8)
-    keywords = [kw.lower() for kw, _ in _yake_extractor.extract_keywords(chunk)]
+    `KEYWORD_LANGUAGE` is the language of the texts (see core/keywords.py).
+    """
+    extractor = keyword_extractor(get_settings().keyword_language)
+    keywords = [kw.lower() for kw, _ in extractor.extract_keywords(chunk)]
     cleaned = chunk.strip()
     summary = re.split(r"(?<=[.!?])\s+", cleaned)[0][:300] if cleaned else ""
     return ExtractionResult(keywords=keywords, summary=summary)

@@ -96,7 +96,8 @@ When you feed a document in, it isn't just stored, it's *studied*:
    short **summary** — by default with **no LLM**: keywords come from
    statistical extraction (YAKE) and the summary is the page's lead sentence,
    so ingestion needs no chat model and isn't bottlenecked on per-chunk
-   generation. (Want a sharper, abstractive gist? `METADATA_EXTRACTOR=default`
+   generation. (Documents not in English? Set `KEYWORD_LANGUAGE`, e.g. `de`.)
+   (Want a sharper, abstractive gist? `METADATA_EXTRACTOR=default`
    has an LLM write them instead — an opt-in upgrade, not a measured one.)
    Each of the three views (full text, summary, keywords) gets its **own
    embedding**. Why? Because a question sometimes matches a page's exact words,
@@ -549,6 +550,7 @@ Everything is a `.env` variable, with sane defaults and zero code changes:
 | `TOP_K_PER_INDEX` / `SEED_COUNT` | 12 / 8 | channel depth / how many hits get graph-expanded |
 | `RERANK_TOP_K` / `FINAL_TOP_K` | 15 / 8 | shortlist size / answer size |
 | `METADATA_EXTRACTOR` | `yake` | how per-page keywords + summary are made: `yake` (statistical, no LLM) / `default` (LLM gist, opt-in) / `none` |
+| `KEYWORD_LANGUAGE` | `en` | language of your documents for the statistical keywords (`de`, `fr`, `es`, ...); set it before the first ingest |
 | `EXTRACTION_LLM_API_BASE` / `_MODEL` / `_API_KEY` | (blank → `LLM_*`) | point the opt-in LLM extractor at a separate small/fast model, leaving the strong `LLM_MODEL` for HyDE/contextual/community |
 | `EXTRACTION_RESPONSE_FORMAT` / `EXTRACTION_EXTRA_BODY` | "" / `{}` | `json_schema` = guaranteed JSON + suppresses thinking (required by LM Studio); `EXTRACTION_EXTRA_BODY` injects per-stack reasoning controls (e.g. `{"reasoning_effort":"none"}`) |
 | `EXTRACTION_MAX_TOKENS` / `EXTRACTION_MIN_CHARS` | 0 / 0 | cap extractor output tokens; skip the LLM for chunks shorter than N chars (fall back to yake) |
