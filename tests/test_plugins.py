@@ -89,6 +89,48 @@ async def test_yake_extractor_pulls_keywords_without_an_llm():
     assert result.summary.startswith("Apollo 11")  # first sentence
 
 
+GERMAN = (
+    "Die Gleitringdichtung für die Pumpe liegt in Regal 14. "
+    "Der Mindestbestand beträgt zwei Stück, und die Lieferung dauert eine Woche."
+)
+GERMAN_FILLER = {"die", "der", "für", "und", "in", "eine"}
+
+
+async def _german_keyword_words(monkeypatch, language: str) -> set[str]:
+    monkeypatch.setattr("engram.core.llm.get_settings", lambda: Settings(keyword_language=language))
+    result = await get_extractor("yake")(None, GERMAN)
+    assert "gleitringdichtung" in " ".join(result.keywords)
+    return {word for keyword in result.keywords for word in keyword.split()}
+
+
+async def test_keyword_language_keeps_filler_words_out_of_the_graph(monkeypatch):
+    # shared keywords are graph edges: "die" would link every German chunk
+    assert await _german_keyword_words(monkeypatch, "en") & GERMAN_FILLER
+    assert not await _german_keyword_words(monkeypatch, "de") & GERMAN_FILLER
+
+
+async def test_llm_extractor_falls_back_in_the_keyword_language(monkeypatch):
+    # the LLM extractor hands short chunks (and failed calls) to yake
+    settings = Settings(keyword_language="de", extraction_min_chars=10_000)
+    monkeypatch.setattr("engram.core.llm.get_settings", lambda: settings)
+    result = await get_extractor("default")(None, GERMAN)
+    assert not {w for k in result.keywords for w in k.split()} & GERMAN_FILLER
+
+
+@pytest.mark.parametrize(
+    ("value", "code"), [("de", "de"), (" DE ", "de"), ("de-AT", "de"), ("pt_BR", "pt"), ("", "en")]
+)
+def test_keyword_language_is_normalized(value, code):
+    assert Settings(keyword_language=value).keyword_language == code
+
+
+@pytest.mark.parametrize("value", ["german", "xx", "nolang"])
+def test_unknown_keyword_language_is_refused_at_start(value):
+    # yake itself would silently switch to a language-neutral list
+    with pytest.raises(ValueError, match="unknown KEYWORD_LANGUAGE.*de.*en"):
+        Settings(keyword_language=value)
+
+
 class _FakeResp:
     def __init__(self, content: str):
         self._content = content
