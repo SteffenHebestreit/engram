@@ -5,6 +5,12 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-28
+
+Several languages in one corpus or one document, and a word search on pgvector that
+finds things. No upgrade steps: with one language the keywords are the same as in
+0.11.0, and the pgvector index does not change.
+
 ### Added
 - **`KEYWORD_LANGUAGE` takes a list: `de,en`** for a corpus with documents in several
   languages, or several languages in one document. The language of each chunk is
