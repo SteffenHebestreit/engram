@@ -13,8 +13,11 @@ declared under the `engram.plugins` entry-point group.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import overload
+
+log = logging.getLogger(__name__)
 
 
 class Registry[T]:
@@ -64,25 +67,39 @@ def load_entrypoints(group: str = "engram.plugins") -> int:
     """Import packages declaring an `engram.plugins` entry point.
 
     A plugin package exposes a callable that registers its strategies on import.
-    Returns the number of entry points loaded. Failures are swallowed so a
-    broken third-party plugin cannot take the service down.
+    Returns the number of entry points found, including those that failed: a
+    plugin can have registered a strategy before it raised. Failures are logged,
+    not raised, so a broken third-party plugin cannot take the service down.
     """
     try:
         from importlib.metadata import entry_points
     except ImportError:  # pragma: no cover - importlib.metadata is stdlib >=3.8
         return 0
 
-    loaded = 0
+    found = 0
     try:
         eps = entry_points(group=group)
     except TypeError:  # pragma: no cover - older selection API
         eps = entry_points().get(group, [])  # type: ignore[attr-defined]
     for ep in eps:
+        found += 1
         try:
             hook = ep.load()
             if callable(hook):
                 hook()
-            loaded += 1
-        except Exception:  # pragma: no cover - defensive
-            continue
-    return loaded
+        except Exception:
+            log.exception("engram plugin %r failed to load", ep.name)
+    return found
+
+
+def optional[F: Callable](method: F) -> F:
+    """Marks a protocol method whose default body only says "not supported"."""
+    method.optional = True
+    return method
+
+
+def supports(obj: object, method: str) -> bool:
+    """Whether `obj` implements a method, rather than lacking it or inheriting a
+    protocol's `optional` default. Callers ask before they change anything."""
+    found = getattr(obj, method, None)
+    return found is not None and not getattr(found, "optional", False)

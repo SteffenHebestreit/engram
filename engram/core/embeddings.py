@@ -52,6 +52,10 @@ async def _embed_batch(client: httpx.AsyncClient, texts: list[str]) -> list[list
     data = resp.json()["data"]
     # the API may return items out of order; restore input order
     data.sort(key=lambda item: item["index"])
+    if len(data) != len(texts):
+        raise ValueError(
+            f"embedding endpoint returned {len(data)} vectors for {len(texts)} texts"
+        )
     return [item["embedding"] for item in data]
 
 

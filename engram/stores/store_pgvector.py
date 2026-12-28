@@ -56,12 +56,23 @@ def _safe_column(value: str) -> str:
 
 
 
+_MAX_EF_SEARCH = 1000  # pgvector's limit for hnsw.ef_search
+
+
+def _as_list(vector: Any) -> list[float] | None:
+    """A fetched vector column as a plain list: the pgvector package returns numpy
+    arrays up to 0.4 and its own `Vector` type from 0.5 on."""
+    if vector is None:
+        return None
+    convert = getattr(vector, "to_list", None) or getattr(vector, "tolist", None)
+    return convert() if convert else list(vector)
+
+
 def _row(record: dict[str, Any]) -> dict[str, Any]:
-    """Normalize a fetched row: pgvector columns come back as numpy arrays;
-    expose content_embedding as a plain list like the Neo4j backend does."""
-    emb = record.get("content_embedding")
-    if emb is not None and hasattr(emb, "tolist"):
-        record["content_embedding"] = emb.tolist()
+    """Normalize a fetched row: expose content_embedding as a plain list like the
+    Neo4j backend does."""
+    if "content_embedding" in record:
+        record["content_embedding"] = _as_list(record["content_embedding"])
     return record
 
 
@@ -176,6 +187,16 @@ class PgvectorStore:
             await conn.execute(
                 "ALTER TABLE documents "
                 "ADD COLUMN IF NOT EXISTS invalidated_at TIMESTAMPTZ"
+            )
+            # deterministic supersession: the fact a document states the current
+            # value of, and the document that replaced it
+            await conn.execute(
+                "ALTER TABLE documents ADD COLUMN IF NOT EXISTS supersede_key TEXT, "
+                "ADD COLUMN IF NOT EXISTS superseded_by TEXT"
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS documents_supersede_key_idx "
+                "ON documents (supersede_key) WHERE supersede_key IS NOT NULL"
             )
             # Contextual Retrieval: the doc-situating context, plus a separate
             # generated tsvector for contextual BM25. Additive (a generated column
@@ -332,15 +353,17 @@ class PgvectorStore:
         async with self._pool.connection() as conn:
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
-                    "SELECT sources FROM documents WHERE id = %s", (doc_id,)
+                    "SELECT sources, supersede_key FROM documents WHERE id = %s", (doc_id,)
                 )
                 doc = await cur.fetchone()
                 if doc is None:
                     return None
                 await cur.execute(
-                    "SELECT count(*) AS n FROM chunks WHERE doc_id = %s", (doc_id,)
+                    "SELECT count(*) AS n, min(tenant_id) AS tenant_id "
+                    "FROM chunks WHERE doc_id = %s",
+                    (doc_id,),
                 )
-                chunk_count = (await cur.fetchone())["n"]
+                chunks = await cur.fetchone()
                 await cur.execute(
                     """
                     SELECT DISTINCT lower(ck.keyword) AS kw
@@ -352,8 +375,10 @@ class PgvectorStore:
                 keywords = [r["kw"] for r in await cur.fetchall()]
         return {
             "sources": doc["sources"],
-            "chunk_count": chunk_count,
+            "chunk_count": chunks["n"],
             "keywords": keywords,
+            "tenant_id": chunks["tenant_id"],
+            "supersede_key": doc["supersede_key"],
         }
 
     async def add_document_source(self, doc_id: str, source: str) -> None:
@@ -371,7 +396,8 @@ class PgvectorStore:
         # re-ingest (delete + save) inserts a fresh row and so reinstates
         async with self._pool.connection() as conn:
             cur = await conn.execute(
-                "UPDATE documents SET invalidated_at = now() WHERE id = %s",
+                "UPDATE documents SET invalidated_at = coalesce(invalidated_at, now()) "
+                "WHERE id = %s",
                 (doc_id,),
             )
             return cur.rowcount > 0
@@ -386,6 +412,52 @@ class PgvectorStore:
                 (doc_ids,),
             )
             return {r[0] for r in await cur.fetchall()}
+
+    async def documents_with_key(self, key: str) -> list[str]:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id FROM documents WHERE supersede_key = %s "
+                "AND invalidated_at IS NULL ORDER BY id",
+                (key,),
+            )
+            return [r[0] for r in await cur.fetchall()]
+
+    async def supersede_documents(self, doc_id: str, key: str) -> list[str]:
+        async with self._pool.connection() as conn:
+            # one at a time per key (until commit): two concurrent uploads would
+            # not see each other's key and both stay valid
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
+            cur = await conn.execute(
+                """
+                WITH new AS (
+                    UPDATE documents SET supersede_key = %(key)s
+                    WHERE id = %(id)s RETURNING created_at
+                )
+                UPDATE documents old
+                SET invalidated_at = CASE
+                        WHEN new.created_at >= old.created_at THEN new.created_at
+                        ELSE now() END,
+                    superseded_by = %(id)s
+                FROM new
+                WHERE old.supersede_key = %(key)s AND old.id <> %(id)s
+                  AND old.invalidated_at IS NULL
+                RETURNING old.id
+                """,
+                {"id": doc_id, "key": key},
+            )
+            return sorted(r[0] for r in await cur.fetchall())
+
+    async def documents_valid_at(self, timestamp: float) -> list[str]:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT id FROM documents
+                WHERE created_at <= to_timestamp(%(ts)s)
+                  AND (invalidated_at IS NULL OR invalidated_at > to_timestamp(%(ts)s))
+                """,
+                {"ts": timestamp},
+            )
+            return [r[0] for r in await cur.fetchall()]
 
     async def remove_document_source(
         self, doc_id: str, source: str
@@ -421,10 +493,13 @@ class PgvectorStore:
                 await cur.execute(
                     """
                     SELECT d.id, d.title, d.sources,
-                           to_char(d.created_at, 'YYYY-MM-DD"T"HH24:MI:SSOF') AS created_at,
+                           to_char(d.created_at, 'YYYY-MM-DD"T"HH24:MI:SS.USOF') AS created_at,
+                           to_char(d.invalidated_at, 'YYYY-MM-DD"T"HH24:MI:SS.USOF')
+                               AS invalidated_at,
+                           d.superseded_by,
                            count(c.id) AS chunk_count
                     FROM documents d LEFT JOIN chunks c ON c.doc_id = d.id
-                    GROUP BY d.id, d.title, d.sources, d.created_at
+                    GROUP BY d.id
                     ORDER BY d.created_at DESC
                     """
                 )
@@ -449,8 +524,7 @@ class PgvectorStore:
         for r in rows:
             embeddings = {}
             for prop, col in zip(embedding_props, cols, strict=False):
-                vec = r.get(col)
-                embeddings[prop] = vec.tolist() if hasattr(vec, "tolist") else vec
+                embeddings[prop] = _as_list(r.get(col))
             out.append(reuse_chunk_record(
                 text=r["text"],
                 summary=r["summary"],
@@ -591,8 +665,7 @@ class PgvectorStore:
                 await self._set_scoped_ef_search(
                     cur, k, scopes is not None or doc_ids is not None
                 )
-                await cur.execute(
-                    f"""
+                select = f"""
                     SELECT {_CHUNK_COLS}, 1 - ({col} <=> %(vec)s) AS score
                     FROM chunks
                     WHERE {col} IS NOT NULL
@@ -600,11 +673,22 @@ class PgvectorStore:
                            OR tenant_id = ANY(%(tenants)s::text[]))
                       AND (%(doc_ids)s::text[] IS NULL
                            OR doc_id = ANY(%(doc_ids)s::text[]))
-                    ORDER BY {col} <=> %(vec)s LIMIT %(k)s
-                    """,
-                    {"vec": vec, "tenants": scopes, "doc_ids": doc_ids, "k": k},
+                    """
+                params = {"vec": vec, "tenants": scopes, "doc_ids": doc_ids, "k": k}
+                await cur.execute(
+                    f"{select} ORDER BY {col} <=> %(vec)s LIMIT %(k)s", params
                 )
-                return [_row(r) for r in await cur.fetchall()]
+                rows = await cur.fetchall()
+                scoped = scopes is not None or doc_ids is not None
+                if len(rows) < k and (scoped or k > _MAX_EF_SEARCH):
+                    # a scope too small in the corpus for the over-fetch, or more
+                    # rows asked for than HNSW can return: scan exactly. HNSW only serves an ascending distance, so ordering
+                    # by descending similarity is what keeps the index out.
+                    await cur.execute(
+                        f"{select} ORDER BY score DESC LIMIT %(k)s", params
+                    )
+                    rows = await cur.fetchall()
+                return [_row(r) for r in rows]
 
     async def nearest_chunks(
         self,
@@ -642,16 +726,17 @@ class PgvectorStore:
         return [r for r in rows if r["sim"] >= min_sim]
 
     async def _set_scoped_ef_search(self, cur: Any, k: int, scoped: bool) -> None:
-        """Transaction-local HNSW over-fetch for a scope-filtered vector read
-        (tenant scopes and/or a document-set `doc_ids` filter).
+        """Transaction-local HNSW search depth: over-fetched for a scope-filtered
+        vector read (tenant scopes and/or a document-set `doc_ids` filter), and at
+        least k for any, because HNSW returns no more rows than ef_search.
 
-        No-op when unscoped. ef_search is clamped to pgvector's [1, 1000] range.
+        No-op when the server's default is enough. ef_search is clamped to pgvector's [1, 1000] range.
         SET LOCAL only affects the current transaction (the pooled connection's
         `async with` block), so it never leaks to other queries."""
-        if not scoped:
+        if not scoped and k <= 40:  # pgvector's default
             return
-        overfetch = max(1, int(self._settings().tenant_overfetch))
-        ef = min(1000, max(int(k), int(k) * overfetch))
+        overfetch = max(1, int(self._settings().tenant_overfetch)) if scoped else 1
+        ef = min(_MAX_EF_SEARCH, max(int(k), int(k) * overfetch))
         # ef_search must be >= LIMIT to return a full k; pgvector ignores values
         # below 1. Identifier is fixed, value is an int we computed — safe.
         await cur.execute(f"SET LOCAL hnsw.ef_search = {ef}")

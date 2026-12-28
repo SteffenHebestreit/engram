@@ -63,11 +63,16 @@ async def rerank(
         payload = resp.json()
 
         items = payload["results"] if isinstance(payload, dict) else payload
-        scores = [0.0] * len(texts)
-        for item in items:
-            score = item.get("relevance_score", item.get("score", 0.0))
-            scores[item["index"]] = float(score)
-        return scores
+        scored = {
+            item["index"]: float(item.get("relevance_score", item.get("score", 0.0)))
+            for item in items
+        }
+        if not scored:
+            return None
+        # a text the endpoint left out (a server-side top_n) ranks last; a fixed
+        # 0.0 would beat every negative logit
+        worst = min(scored.values())
+        return [scored.get(i, worst) for i in range(len(texts))]
     except Exception:
         return None
 

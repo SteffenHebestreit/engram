@@ -1,3 +1,5 @@
+import pytest
+
 from engram.config import Settings
 from engram.core import embeddings as emb_mod
 
@@ -116,3 +118,17 @@ async def test_embed_sparse_single_text_helper(monkeypatch):
     _patch_settings(monkeypatch, sparse_api_base="http://sparse:9000")
     client = FakeSparseClient()
     assert await emb_mod.embed_sparse_text(client, "a") == {"0": 1.0, "99": 1.0}
+
+
+async def test_incomplete_embedding_response_is_an_error(monkeypatch):
+    """Zipping a short response onto the chunks would store wrong vectors."""
+    _patch_settings(monkeypatch)
+
+    class ShortClient(FakeClient):
+        async def post(self, url, json=None, headers=None, timeout=None):
+            resp = await super().post(url, json=json)
+            resp._payload["data"].pop()
+            return resp
+
+    with pytest.raises(ValueError, match="1 vectors for 2 texts"):
+        await emb_mod.embed_texts(ShortClient(), ["a", "bb"])

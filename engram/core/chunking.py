@@ -11,9 +11,33 @@ if TYPE_CHECKING:
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
+def _hard_split(text: str, target_chars: int) -> list[str]:
+    """Pieces of at most target_chars from text without usable sentence ends
+    (tables, logs, code, transcripts): pack lines, then words, then cut. Left
+    whole, such a run became one chunk of any size, of which the embedder and
+    the reranker only ever read the beginning."""
+    if len(text) <= target_chars:
+        return [text]
+    for separator in ("\n", " "):
+        parts = [p for p in text.split(separator) if p.strip()]
+        if len(parts) < 2:
+            continue
+        pieces: list[str] = []
+        current = ""
+        for part in parts:
+            if current and len(current) + len(separator) + len(part) > target_chars:
+                pieces.append(current)
+                current = ""
+            current = f"{current}{separator}{part}" if current else part
+        pieces.append(current)
+        return [cut for piece in pieces for cut in _hard_split(piece, target_chars)]
+    return [text[i : i + target_chars] for i in range(0, len(text), target_chars)]
+
+
 def chunk_text(text: str, target_chars: int, overlap_chars: int) -> list[str]:
     """Split text into chunks near target_chars, preferring paragraph then
-    sentence boundaries, with a sentence-aligned overlap between chunks.
+    sentence boundaries, with a sentence-aligned overlap between chunks. A
+    sentence longer than the target is split at line, then word boundaries.
 
     Chunks may exceed target_chars by up to overlap_chars, since the overlap
     tail of the previous chunk is prepended before the next unit is fitted."""
@@ -44,7 +68,12 @@ def chunk_text(text: str, target_chars: int, overlap_chars: int) -> list[str]:
             continue
 
         # oversized paragraph: pack sentence by sentence
-        for sentence in _SENTENCE_END.split(para):
+        units = [
+            piece
+            for unit in _SENTENCE_END.split(para)
+            for piece in _hard_split(unit, max(1, target_chars))
+        ]
+        for sentence in units:
             if len(current) + len(sentence) + 1 > target_chars and current:
                 tail = _overlap_tail(current, overlap_chars)
                 flush()

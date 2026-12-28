@@ -30,6 +30,7 @@ async def proxy_search(
     preset: str | None = None,
     tenant_id: str | list[str] | None = None,
     sources: str | list[str] | None = None,
+    as_of: str | None = None,
 ) -> dict:
     body: dict = {"query": query}
     if top_k:
@@ -40,6 +41,8 @@ async def proxy_search(
         body["tenant_id"] = tenant_id
     if sources:
         body["sources"] = sources
+    if as_of:
+        body["as_of"] = as_of
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         resp = await client.post(f"{ENGRAM_API_BASE}/search", json=body)
         resp.raise_for_status()
@@ -56,12 +59,15 @@ async def proxy_search(
 
 
 async def proxy_chunk_context(
-    chunk_id: str, before: int = 2, after: int = 2
+    chunk_id: str, before: int = 2, after: int = 2, include_invalidated: bool = False
 ) -> list[dict]:
+    params: dict = {"before": before, "after": after}
+    if include_invalidated:
+        params["include_invalidated"] = True
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         resp = await client.get(
             f"{ENGRAM_API_BASE}/chunks/{chunk_id}/context",
-            params={"before": before, "after": after},
+            params=params,
         )
         resp.raise_for_status()
         return resp.json()["chunks"]
@@ -96,6 +102,27 @@ async def proxy_mark_used(
         return resp.json()
 
 
+async def proxy_add_document(
+    text: str,
+    source: str,
+    title: str = "",
+    document_id: str | None = None,
+    tenant_id: str | None = None,
+    supersede_key: str | None = None,
+) -> dict:
+    optional = {
+        "document_id": document_id,
+        "tenant_id": tenant_id,
+        "supersede_key": supersede_key,
+    }
+    body = {"text": text, "source": source, "title": title}
+    body.update({k: v for k, v in optional.items() if v})
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        resp = await client.post(f"{ENGRAM_API_BASE}/documents", json=body)
+        resp.raise_for_status()
+        return resp.json()
+
+
 async def proxy_invalidate_document(document_id: str) -> dict:
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         resp = await client.post(
@@ -106,10 +133,13 @@ async def proxy_invalidate_document(document_id: str) -> dict:
 
 
 def build_server():
-    """Construct the FastMCP server (imports `mcp`; install requirements-mcp.txt)."""
-    from mcp.server.fastmcp import FastMCP
+    """Construct the MCP server (imports `mcp`; install requirements-mcp.txt)."""
+    try:
+        from mcp.server.mcpserver import MCPServer  # mcp 2.x
+    except ImportError:
+        from mcp.server.fastmcp import FastMCP as MCPServer  # the same class in 1.x
 
-    server = FastMCP("engram")
+    server = MCPServer("engram")
 
     @server.tool()
     async def search(
@@ -118,6 +148,7 @@ def build_server():
         preset: str | None = None,
         tenant_id: str | list[str] | None = None,
         sources: str | list[str] | None = None,
+        as_of: str | None = None,
     ) -> dict:
         """Search the document knowledge base for passages relevant to a query.
 
@@ -141,14 +172,22 @@ def build_server():
         reference-counted source tokens (one token or a list, e.g.
         ["session:abc", "user:alice"]) — the document-level scope filter for a
         shared corpus; composes with tenant_id (AND).
+
+        `as_of` (ISO 8601, e.g. "2026-03-01T00:00:00Z") searches the knowledge base
+        as it was at that moment, including facts that were superseded since. Omit
+        it for the current state.
         """
-        return await proxy_search(query, top_k, preset, tenant_id, sources)
+        return await proxy_search(query, top_k, preset, tenant_id, sources, as_of)
 
     @server.tool()
-    async def get_chunk_context(chunk_id: str, before: int = 2, after: int = 2) -> list[dict]:
+    async def get_chunk_context(
+        chunk_id: str, before: int = 2, after: int = 2, include_invalidated: bool = False
+    ) -> list[dict]:
         """Fetch the passages immediately before and after a chunk (by its id),
-        for more surrounding context around a search result."""
-        return await proxy_chunk_context(chunk_id, before, after)
+        for more surrounding context around a search result. For a chunk found with
+        `as_of`, set `include_invalidated`: its document may be superseded by now,
+        and the result would be empty."""
+        return await proxy_chunk_context(chunk_id, before, after, include_invalidated)
 
     @server.tool()
     async def list_documents() -> list[dict]:
@@ -173,6 +212,33 @@ def build_server():
         chunk_ids from `search` results you actually used. engram records the
         positives to learn which retrievals matter — improving future ranking."""
         return await proxy_mark_used(query, used_chunk_ids, query_id)
+
+    @server.tool()
+    async def add_document(
+        text: str,
+        source: str,
+        title: str = "",
+        document_id: str | None = None,
+        tenant_id: str | None = None,
+        supersede_key: str | None = None,
+    ) -> dict:
+        """Store a document or a fact worth remembering, so later searches find it.
+
+        `source` says where it came from (a file, a conversation id, a user); the
+        document is kept until its last source is removed. Storing identical text
+        again only adds the source.
+
+        Set `supersede_key` when the text states the CURRENT value of something
+        that changes, naming that thing, e.g. "user:alice/employer". The previous
+        document with the same key stops appearing in searches (it stays readable
+        via search's `as_of`). Always use the same key for the same thing; leave it
+        out for text that adds to what is known instead of replacing it.
+
+        `document_id` re-stores a known document under its own id, replacing its
+        old version. `tenant_id` puts it in one scope (see search)."""
+        return await proxy_add_document(
+            text, source, title, document_id, tenant_id, supersede_key
+        )
 
     @server.tool()
     async def invalidate_document(document_id: str) -> dict:

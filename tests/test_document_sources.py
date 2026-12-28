@@ -84,6 +84,8 @@ async def test_get_document_flattens_and_lowercases_keywords():
             "sources": ["a"],
             "chunk_count": 2,
             "keyword_lists": [["Alpha", "beta"], ["beta", "Gamma"], None],
+            "tenant_id": "t1",
+            "supersede_key": "k",
         }
     )
     res = await graph.get_document(driver, "doc1")
@@ -91,6 +93,8 @@ async def test_get_document_flattens_and_lowercases_keywords():
         "sources": ["a"],
         "chunk_count": 2,
         "keywords": ["alpha", "beta", "gamma"],
+        "tenant_id": "t1",
+        "supersede_key": "k",
     }
 
 

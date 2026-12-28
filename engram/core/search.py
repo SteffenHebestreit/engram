@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import httpx
@@ -17,6 +19,7 @@ from .llm import generate_hypothetical_answer
 from .models import SearchResult
 from .pipeline import get_expander, get_fusion, get_proximity
 from .presets import apply_preset
+from .registry import supports
 from .rerank import get_reranker
 from .routing import get_router
 from .scopes import source_scopes, tenant_scopes
@@ -41,6 +44,7 @@ async def search(
     tuning: dict | None = None,
     tenant_id: str | list[str] | None = None,
     sources: str | list[str] | None = None,
+    as_of: datetime | None = None,
 ) -> list[SearchResult]:
     """Search pipeline:
 
@@ -73,6 +77,10 @@ async def search(
     Resolved once to a document-id set (Store.source_document_ids), applied by
     every chunk-surfacing read and the sibling gate, and composed with the
     tenant filter (AND). No matching documents = no results (fail-closed).
+
+    With `as_of` the search sees the documents that were stored and still valid at
+    that instant, resolved to the same document-id filter. It decides validity on
+    its own, so the default-valid pruning (which means "valid now") is off.
     """
     started = time.perf_counter()
     base = get_settings()
@@ -94,7 +102,9 @@ async def search(
     # working (the method is absent -> never filters).
     invalidated_read = getattr(store, "invalidated_documents", None)
     default_valid_filter = (
-        not settings.include_invalidated and invalidated_read is not None
+        not settings.include_invalidated
+        and invalidated_read is not None
+        and as_of is None
     )
 
     # the invalidation filter runs POST-pool, so a channel whose top_k_per_index
@@ -115,8 +125,18 @@ async def search(
     doc_ids: list[str] | None = None
     if src is not None:
         doc_ids = await store.source_document_ids(src)
-        if not doc_ids:
-            return []
+    if as_of is not None:
+        if not supports(store, "documents_valid_at"):
+            raise NotImplementedError("this store does not support as_of")
+        at = as_of if as_of.tzinfo else as_of.replace(tzinfo=UTC)
+        valid_then = await store.documents_valid_at(at.timestamp())
+        if doc_ids is None:
+            doc_ids = valid_then
+        else:
+            in_scope = set(doc_ids)
+            doc_ids = [d for d in valid_then if d in in_scope]
+    if doc_ids is not None and not doc_ids:
+        return []
     allowed_docs = set(doc_ids) if doc_ids is not None else None
     # pass the filter only when active: unfiltered reads stay byte-identical for
     # pre-sources Store implementations, and a sources-scoped search against one
@@ -144,7 +164,12 @@ async def search(
         raise
 
     # no query embedding -> no vector channels; the lexical channel carries it
-    channels = resolve_vector_channels(settings) if query_emb is not None else []
+    # a channel weighted 0 is not read at all: its hits could only displace others
+    # from the rerank shortlist
+    channels = [
+        ch for ch in resolve_vector_channels(settings)
+        if query_emb is not None and ch.weight > 0
+    ]
     *channel_hits, fulltext_hits = await asyncio.gather(
         *(
             store.vector_search(ch, query_emb, per_index, tenant_id, **doc_kw)
@@ -152,6 +177,42 @@ async def search(
         ),
         fulltext_task,
     )
+
+    # default-valid reads: drop hits of superseded documents, and read deeper where
+    # they crowded valid ones out of a channel's top-k (every version of an updated
+    # fact sits next to the current one, so a long history would hide it)
+    invalidated: set[str] = set()
+    checked: set[str] = set()
+    if default_valid_filter:
+        reads = [
+            lambda k, scope=doc_kw, ch=ch: store.vector_search(
+                ch, query_emb, k, tenant_id, **scope
+            )
+            for ch in channels
+        ]
+        reads.append(
+            lambda k, scope=doc_kw: store.fulltext_search(query, k, tenant_id, **scope)
+        )
+
+        async def valid_scope() -> dict | None:
+            """The scope narrowed to the documents valid now."""
+            if not supports(store, "documents_valid_at"):
+                return None
+            valid = await store.documents_valid_at(_END_OF_TIME)
+            if allowed_docs is not None:
+                valid = [d for d in valid if d in allowed_docs]
+            return {"doc_ids": valid}
+
+        *channel_hits, fulltext_hits = await _drop_invalidated(
+            [*channel_hits, fulltext_hits],
+            reads,
+            valid_scope,
+            invalidated_read,
+            per_index,
+            settings.top_k_per_index,
+            invalidated,
+            checked,
+        )
 
     # fuse the channel hit lists into a candidate pool with retrieval scores
     # (default: DBSF-normalize each channel, then convex-combine so a chunk
@@ -224,15 +285,13 @@ async def search(
 
     pool = list(candidates.values())
 
-    # bi-temporal stage 1 (default-valid reads): drop chunks of explicitly
-    # invalidated/superseded documents from the pool — one batched read over the
-    # pool's doc ids, covering direct hits and graph siblings alike. Nothing is
-    # deleted (audit trail intact); include_invalidated=True (tunable) restores
-    # them for audit-style reads. No-op for corpora that never invalidate. The
-    # channels were over-fetched above so this prune leaves a full valid pool.
-    invalidated: set[str] = set()
+    # the same default-valid rule for what the graph added: siblings can belong to
+    # documents no channel surfaced. Nothing is deleted (audit trail intact);
+    # include_invalidated=True (tunable) restores them for audit-style reads.
     if default_valid_filter:
-        invalidated = await invalidated_read(sorted({c["doc_id"] for c in pool}))
+        unseen = {c["doc_id"] for c in pool} - checked
+        if unseen:
+            invalidated |= await invalidated_read(sorted(unseen))
         if invalidated:
             pool = [c for c in pool if c["doc_id"] not in invalidated]
 
@@ -399,6 +458,63 @@ async def search(
         )
         for c in final
     ]
+
+
+# how much deeper than asked a channel is read to get past superseded hits, before
+# the read is restricted to valid documents instead (which costs listing them all)
+_MAX_REFETCH = 16
+# whatever is still valid here is valid now, by any clock (9999-12-31)
+_END_OF_TIME = 253_402_214_400.0
+
+
+async def _drop_invalidated(
+    hit_lists: list[list[dict]],
+    reads: list[Callable[..., Awaitable[list[dict]]]],
+    valid_scope: Callable[[], Awaitable[dict | None]],
+    invalidated_read: Callable[[list[str]], Awaitable[set[str]]],
+    fetched_k: int,
+    wanted: int,
+    invalidated: set[str],
+    checked: set[str],
+) -> list[list[dict]]:
+    """Hit lists without superseded documents. One that this leaves short of `wanted`
+    is read deeper, and past `_MAX_REFETCH` once more within the valid documents only
+    (`valid_scope`). Costs one batched lookup when nothing was superseded. Records
+    what it learned in `invalidated` / `checked`."""
+
+    async def check(lists: list[list[dict]]) -> None:
+        unseen = {h["doc_id"] for hits in lists for h in hits} - checked
+        if unseen:
+            invalidated.update(await invalidated_read(sorted(unseen)))
+            checked.update(unseen)
+
+    await check(hit_lists)
+    if not invalidated:
+        return hit_lists
+
+    async def settle(hits: list[dict], read) -> tuple[list[dict], bool]:
+        """(valid hits, whether there may be more behind the superseded ones)"""
+        k = fetched_k
+        while True:
+            valid = [h for h in hits if h["doc_id"] not in invalidated]
+            if len(valid) >= wanted or len(hits) < k:
+                return (valid if k == fetched_k else valid[:wanted]), False
+            if k >= wanted * _MAX_REFETCH:
+                return valid, True
+            k *= 4
+            hits = await read(k)
+            await check([hits])
+
+    settled = await asyncio.gather(*map(settle, hit_lists, reads))
+    lists = [valid for valid, _ in settled]
+    buried = [i for i, (_, more) in enumerate(settled) if more]
+    scope = await valid_scope() if buried else None
+    if scope is not None:
+        found = await asyncio.gather(*(reads[i](wanted, scope) for i in buried))
+        for i, hits in zip(buried, found, strict=True):
+            lists[i] = hits
+            checked.update(h["doc_id"] for h in hits)
+    return lists
 
 
 async def _collapse_near_dups(store: "Store", pool: list[dict]) -> list[dict]:

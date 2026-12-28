@@ -3,6 +3,112 @@
 All notable changes to **engram**. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are tagged in git.
 
+## [Unreleased]
+
+## [0.10.0] - 2026-12-28
+
+The durability and recall release: the embedded store keeps every acknowledged
+write through a crash, searches small scopes exactly and answers faster;
+documents can state facts that change (`supersede_key`) and be read as of a
+moment (`as_of`). Read the upgrade notes below before you update an engramdb
+deployment.
+
+### Added
+- **`GET /health` reports where engram sends text.** Besides `status`, it
+  lists every configured model endpoint as `model_endpoints`: `role`
+  (`embedding`, `sparse_embedding`, `llm`, `extraction_llm`, `reranker`,
+  `colbert`), `base_url` and `model`. A blank endpoint is not called and
+  is not listed. Base URLs carry no user info, query or fragment, one
+  without a host is shown as `invalid url`, and no API key is reported.
+  `plugins` counts the installed `engram.plugins` entry points; a plugin may
+  call endpoints of its own, which cannot be listed. A client that may only send data to approved hosts can judge
+  these before it sends a document or a query
+  (`engram/core/endpoints.py`).
+- **`supersede_key` on ingest: facts that change.** Names the thing a document
+  states the current value of (`"user:alice/employer"`). Every other valid
+  document with the same key (per tenant) is marked superseded by the new one, in
+  every backend. An exact key decides, not a similarity threshold, which cannot
+  tell an update from a paraphrase. `GET /documents` shows `invalidated_at` and
+  `superseded_by`. Without a `document_id`, the id of such a document is a hash of
+  key and text.
+- **`as_of` on search: point-in-time reads.** Searches the documents that were
+  stored and valid at a moment, including since-superseded ones. Transaction time
+  (when engram learned it). Composes with `tenant_id` and `sources`. Both fields
+  return 501 on a custom store without support for them.
+- **MCP: `add_document` tool** (with `supersede_key`), `as_of` on `search` and
+  `include_invalidated` on `get_chunk_context`, so an agent can write memories
+  through MCP as well as read them.
+- `ENGRAMDB_FSYNC` (default on) and `ENGRAMDB_ANN_THRESHOLD` (default 20000).
+- `bench/channel_depth.py`: compares the vector channels and rerank depths.
+  Content-only search measured at least as good as all three channels, for a third
+  of the embeddings (`bench/RESULTS.md`, 1h). Defaults are unchanged.
+
+### Changed
+- **engramdb: writes are durable when they are acknowledged.** Each one goes to
+  `<path>.journal` (checksummed, fsynced) before it is applied, and is folded into
+  the snapshot at start and shutdown. Before, the only save was a full dump on
+  clean shutdown: a crash lost everything since the start, and a dump that failed
+  halfway destroyed the previous one. Snapshots are now replaced atomically.
+- **engramdb: vector search is exact up to `ENGRAMDB_ANN_THRESHOLD` chunks.** At
+  that size a full scan is faster than maintaining a graph and misses nothing.
+  Above it the graph is built in the background while the scan keeps serving;
+  new writes are searched exactly until the next build. Before, the whole graph
+  was rebuilt inside the first search after every write.
+- **engramdb: one process per `ENGRAMDB_PATH`.** A second one (several uvicorn
+  workers, two containers on one volume) is refused at start. It used to be
+  accepted, and the last to shut down silently overwrote the others' data.
+- **engramdb: the schema guard now applies** (`SCHEMA_GUARD_MODE`), as on the other
+  backends: starting with another embedding model or dimension than the stored
+  vectors is an error instead of wrong results.
+- engramdb: re-ingesting a document swaps versions in one step; there is no moment
+  at which it is missing.
+- **engramdb is faster**: a whole search over SciFact takes 6 ms instead of 13 (model
+  calls excluded), the first one after a write 15 ms instead of over 600, BM25 over 20k
+  chunks 1.2 ms instead of 36. Vectors are held once instead of twice
+  (`docs/engram-db.md`, "Storage core").
+- engramdb: i8 hits are rescored exactly (recall@12 0.91 → 0.99), and b1 takes a
+  larger shortlist (0.96 → 0.99).
+- A vector channel weighted 0 is no longer searched.
+- New dependency `threadpoolctl`: keeps numpy from spreading each small matrix
+  product over all cores, which in containers is many times slower.
+- Per-request `tuning` no longer reads the environment and `.env` again (2.6 ms per
+  search).
+- BM25 in engramdb normalizes Unicode (NFKC + casefold): decomposed umlauts, as
+  PDFs and macOS produce them, and "STRASSE"/"Straße" match.
+- An explicit `document_id` that resolves to another tenant's document is rejected
+  (422) instead of replacing it.
+
+### Fixed
+- **Scoped searches (`tenant_id`, `sources`) lost most of a small scope in a large
+  corpus**, on engramdb and Neo4j: the filter ran on a global top-N. For a scope of
+  0.5 % of 10,000 chunks, 4 % of the correct hits came back. A scope the index
+  leaves short is now scanned exactly, on all three backends.
+- **pgvector: every search failed with the `pgvector` package 0.5+**, which returns
+  its own vector type instead of numpy arrays. A fresh install picks that version.
+- **The MCP server did not start with `mcp` 2.x**, which moved the server class.
+  Both 1.x and 2.x work.
+- A long history of superseded versions could hide the current one. Channels
+  crowded by superseded hits are read deeper; `INVALIDATION_OVERFETCH` is now only
+  an optimization.
+- Text without sentence ends (tables, logs, code, transcripts) became one chunk of
+  any length, of which embedder and reranker read only the start. It is now split
+  at lines, then words.
+- A reranker that returns fewer scores than texts: the missing ones got 0.0, which
+  ranks above every negative logit. They now rank last.
+- An embedding endpoint that returns fewer vectors than texts is an error instead of
+  shifting vectors onto the wrong chunks.
+- Neo4j: chunk lookups by document scanned all chunks (missing index on `doc_id`).
+- pgvector: an unscoped search never got more than 40 hits per vector channel, the
+  default search depth of its index, however many were asked for.
+- Invalidating a document twice moved the end of its validity to the second call.
+
+### Upgrade notes
+- engramdb opens snapshots of earlier versions as they are and rewrites them in the
+  new format. **There is no way back**: 0.9 and older cannot read the result. Copy
+  the file first if you may want to return.
+- A backup needs both `<path>` and `<path>.journal`, copied while engram is stopped.
+- Neo4j and pgvector add their new columns and indexes at startup.
+
 ## [0.9.0] - 2026-07-06
 
 Server-side source scoping: a read-side `sources` filter scopes a search to

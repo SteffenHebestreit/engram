@@ -4,3 +4,5 @@ pytest-asyncio>=0.23
 # pinned to a minor: ruff's rule evolution otherwise reddens CI on its own
 # schedule (unpinned >=0.6 did exactly that). Bump deliberately + fix findings.
 ruff>=0.15,<0.16
+# the MCP server is only covered by the suite when its SDK is installed
+mcp>=1.2

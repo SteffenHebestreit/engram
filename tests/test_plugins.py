@@ -3,7 +3,7 @@ import pytest
 from engram.config import Settings
 from engram.core.chunking import CHUNKERS, get_chunker
 from engram.core.llm import EXTRACTORS, extract_metadata, get_extractor
-from engram.core.registry import Registry
+from engram.core.registry import Registry, load_entrypoints
 
 
 def test_registry_register_and_get():
@@ -25,6 +25,24 @@ def test_registry_unknown_key_lists_options():
     reg.register("only", 1)
     with pytest.raises(KeyError, match="unknown widget 'missing'.*only"):
         reg.get("missing")
+
+
+def test_a_failing_plugin_is_counted_and_does_not_stop_the_others(monkeypatch):
+    """It may have registered a strategy before it raised, and /health tells clients
+    whether any plugin could send text somewhere."""
+    calls = []
+
+    class EntryPoint:
+        def __init__(self, name, hook):
+            self.name, self.load = name, lambda: hook
+
+    def broken():
+        raise RuntimeError("boom")
+
+    points = [EntryPoint("broken", broken), EntryPoint("fine", lambda: calls.append(1))]
+    monkeypatch.setattr("importlib.metadata.entry_points", lambda group: points)
+    assert load_entrypoints() == 2
+    assert calls == [1]
 
 
 def test_default_chunker_matches_fixed_window():

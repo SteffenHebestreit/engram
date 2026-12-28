@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -16,6 +18,11 @@ class IngestRequest(BaseModel):
     # optional tenant the document belongs to; propagated to its chunks so search
     # can isolate by tenant. None = untenanted (visible to untenanted searches).
     tenant_id: str | None = None
+    # optional identity of the fact this document states the current value of,
+    # e.g. "user:alice/employer". Ingesting a document supersedes every other valid
+    # document with the same key (same tenant): searches return only the newest,
+    # the older ones stay stored for audit and `as_of` reads.
+    supersede_key: str | None = Field(default=None, max_length=1000)
 
 
 class IngestResponse(BaseModel):
@@ -45,6 +52,10 @@ class SearchRequest(BaseModel):
     # ["session:abc", "user:alice"]) instead of stamping tenants at ingest.
     # Composes with tenant_id (AND). None = no source filter.
     sources: str | list[str] | None = None
+    # search the knowledge base as it was at this instant: documents stored by
+    # then and not yet superseded/invalidated then. A time without an offset is
+    # UTC. None = now.
+    as_of: datetime | None = None
 
 
 class SearchResult(BaseModel):
@@ -166,6 +177,10 @@ class DocumentInfo(BaseModel):
     sources: list[str] = []
     created_at: str | None = None
     chunk_count: int
+    # set once the document was invalidated or superseded; searches skip it
+    invalidated_at: str | None = None
+    # the document that replaced it (see IngestRequest.supersede_key)
+    superseded_by: str | None = None
 
 
 class DocumentDeleteResponse(BaseModel):

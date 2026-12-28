@@ -1,17 +1,19 @@
-"""Engram-DB — a purpose-built, embedded RAG store (prototype).
+"""Engram-DB — a purpose-built, embedded RAG store.
 
 One process, no server, no GDS. Implements the engram `Store` protocol with only
 the parts the evaluation ([docs/engram-db.md](../docs/engram-db.md)) showed pull
 their weight, and leaves out the overhead that didn't:
 
-  * dense vector ANN  → usearch index per channel (sub-linear), with optional
-                        f16/i8 quantization; b1 (binary) uses a hamming shortlist
-                        + exact-cosine rescore. Falls back to an exact matmul when
-                        usearch is absent.
+  * dense vectors     → exact cosine up to `ann_threshold` chunks (faster than a
+                        graph at that size, and perfect recall), beyond it a
+                        usearch ANN graph per channel (f32/f16/i8) built off the
+                        event loop, or b1: a hamming shortlist + exact rescore.
+                        A scoped read (tenant / document set) scans its scope
+                        exactly whenever the graph would come back short.
   * lexical (BM25)    → an in-memory inverted index over text + summary + context
                         (so **contextual BM25** comes for free)
   * graph             → **native in-memory adjacency**: NEXT_CHUNK (doc → ordered
-                        chunk ids) and HAS_KEYWORD (keyword → chunk ids), traversed
+                        chunk ids) and HAS_KEYWORD (keyword → chunks), traversed
                         directly. The eval showed a SQL keyword self-join is the
                         worst-scaling store op; native adjacency is the fix.
   * proximity         → per-hop decay (the pipeline's only built-in; PPR was
@@ -19,27 +21,38 @@ their weight, and leaves out the overhead that didn't:
                         quality for ~65 % of the latency at scale).
 
 Supported: multi-tenant isolation, recency, contextual retrieval (+ BM25),
-learned-sparse re-scoring, near-duplicate links, implicit feedback. Deliberately
-**not** supported (no measured payoff here, all the cost): community
-synthesis, structured-entity graph — those stay Neo4j-only.
+learned-sparse re-scoring, near-duplicate links, implicit feedback, supersession
+with point-in-time reads. Deliberately **not** supported (no measured payoff
+here, all the cost): community synthesis, structured-entity graph — those stay
+Neo4j-only.
 
-Persistence: an optional pickle snapshot at `path` (in-memory only when `path` is
-None). A prototype: brute-force ANN and whole-snapshot persistence are fine at
-small/medium scale; the production tier swaps in an ANN index + an incremental
-on-disk segment format.
+Persistence: with a `path`, every write is journaled before it is applied and the
+state is folded into an atomic snapshot at start and shutdown (see
+engramdb_journal.py). Without one the store is in-memory only. Everything derived
+(indexes, adjacency) is rebuilt on load and never written.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import math
-import pickle
-import re
 import time
-from pathlib import Path
+from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..core.schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
+from .engramdb_index import (
+    LexicalIndex,
+    PostingIndex,
+    VectorColumn,
+    one_blas_thread,
+    top_scored,
+)
+from .engramdb_journal import Persistence
 from .store import STORES
 from .store_common import (
     coerce_sparse_weights,
@@ -52,288 +65,361 @@ from .store_common import (
     tenant_scopes,
 )
 
-try:  # optional ANN index for sub-linear vector search (+ quantization)
-    from usearch.index import Index as _UIndex
-
-    _USEARCH = True
-except Exception:  # pragma: no cover - falls back to exact matmul
-    _USEARCH = False
-
 if TYPE_CHECKING:
     from ..config import Settings
     from ..core.channels import VectorChannel
 
-_TOKEN_RE = re.compile(r"\w+")
-_BM25_K1 = 1.5
-_BM25_B = 0.75
-# popcount per byte value, for b1 (binary-quantized) hamming over packed uint8
-_POPCOUNT = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint16)
-# b1 shortlist oversampling: take k*this by hamming, then exact-cosine rescore.
-# 16× recovers full-precision ranking on the tested corpora (see docs/engram-db.md).
-_B1_RESCORE_MULT = 16
+log = logging.getLogger(__name__)
+
+# b1 shortlist oversampling: take k*this by hamming, then exact-cosine rescore. On
+# 53k real BGE-M3 vectors recall@12 is 0.955 with 16 and 0.990 with 64, for 0.3 ms.
+_B1_RESCORE_MULT = 64
+# fold the journal into a new snapshot while running once it outgrows both this
+# and twice the snapshot (it is always folded at start and shutdown)
+_COMPACT_MIN_BYTES = 256 * 1024 * 1024
 
 
-def _tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall((text or "").lower())
+def _now() -> float:
+    """Epoch seconds at the microsecond precision of an ISO timestamp, so that a
+    `created_at` read from the API and passed back as `as_of` names this instant."""
+    return round(time.time(), 6)
+
+
+def _lexical_text(rec: dict[str, Any]) -> str:
+    """What BM25 sees of a chunk: text + summary + context (contextual BM25)."""
+    return " ".join(x for x in (rec.get("text"), rec.get("summary"), rec.get("context")) if x)
+
+
+def _keywords(rec: dict[str, Any]) -> dict[str, int]:
+    return {k.lower(): 1 for k in rec.get("keywords") or []}
 
 
 class EngramDBStore:
     """Embedded vector + lexical + native-graph store (the engram Store protocol)."""
+
+    # save_document swaps a document's old version for the new one in one step, so
+    # ingest must not delete it first (that would open a window where it is lost)
+    replaces_on_save = True
 
     def __init__(
         self,
         path: str | None = None,
         quantization: str = "f32",
         tenant_overfetch: int = 8,
+        ann_threshold: int = 20_000,
+        fsync: bool = True,
     ) -> None:
-        self._path = Path(path) if path else None
-        self._quant = quantization or "f32"  # f32 | f16 | i8 | b1 (usearch dtype)
-        # ANN over-fetch multiple for tenant-filtered queries (see tenant_fetch_k)
+        self._files = Persistence(path, fsync) if path else None
+        self._quant = quantization or "f32"  # f32 | f16 | i8 | b1
+        # ANN over-fetch multiple for scope-filtered queries (see scoped_fetch_k)
         self._tenant_overfetch = tenant_overfetch
-        # documents: id -> {title, sources, created_at}
+        self._ann_threshold = ann_threshold
+        self._ann_builds: set[asyncio.Task] = set()
+        self._write_lock = asyncio.Lock()
+        self._writes: set[asyncio.Task] = set()  # keeps the running ones alive
+        self._compact_above = 0  # journal size that triggers the next fold
+        self._reset()
+
+    def _reset(self) -> None:
+        # ── persisted state ──
+        # documents: id -> {title, sources, created_at, [invalidated_at,
+        # superseded_by, supersede_key]}
         self._docs: dict[str, dict[str, Any]] = {}
         # chunks: id -> full chunk record (text/summary/keywords/embeddings/...)
         self._chunks: dict[str, dict[str, Any]] = {}
         # NEXT_CHUNK adjacency: doc_id -> [chunk_id in seq order]
         self._doc_chunks: dict[str, list[str]] = {}
-        # HAS_KEYWORD adjacency: lowercased keyword -> set(chunk_id)
-        self._keyword_index: dict[str, set[str]] = {}
-        # lexical inverted index: token -> {chunk_id: term-frequency}
-        self._postings: dict[str, dict[str, int]] = {}
-        self._doc_len: dict[str, int] = {}  # chunk_id -> token count
         # implicit-relevance feedback: list of (query, query_id, [chunk_id])
         self._feedback: list[dict[str, Any]] = []
-        # per-channel vector matrices for a single-matmul ANN-free search, rebuilt
-        # lazily when chunks change: {prop: {"ids", "mat" (N×dim, L2-normalized),
-        # "tenants" (object array)}}. Not persisted — recomputed on load.
-        self._vec_cache: dict[str, dict[str, Any]] = {}
-        self._vec_dirty = True
+        self._signature: str | None = None
+        # ── derived indexes, by slot ──
+        self._slot: dict[str, int] = {}  # chunk id -> slot
+        self._slot_chunk: list[str | None] = []  # slot -> chunk id
+        self._free: list[int] = []
+        self._columns: dict[str, VectorColumn] = {}  # embedding prop -> vectors
+        self._lexical = LexicalIndex()
+        self._keyword_index = PostingIndex()  # HAS_KEYWORD adjacency
+        self._tenant_slots: dict[str | None, set[int]] = {}
+        self._key_docs: dict[str, set[str]] = {}  # supersede_key -> document ids
 
     # ── lifecycle ────────────────────────────────────────────────────────────
     async def connect(self) -> None:
-        if self._path and self._path.exists():
-            with open(self._path, "rb") as f:
-                state = pickle.load(f)
-            self.__dict__.update(state)
-            self._path = Path(self._path)  # restore after dict update
-            self._vec_cache = {}
-            self._vec_dirty = True
+        if self._files is None:
+            return
+        state, journal = self._files.load()
+        try:
+            self._reset()
+            if state:
+                self._feedback = list(state.get("_feedback") or [])
+                self._signature = state.get("signature")
+                for doc_id, cids in (state.get("_doc_chunks") or {}).items():
+                    recs = [state["_chunks"][cid] for cid in cids]
+                    self._put_document(doc_id, state["_docs"][doc_id], recs)
+            for op in journal:
+                self._apply(op)
+            if journal:
+                self._fold()
+        except BaseException:
+            self._files.release()
+            raise
 
     async def init_schema(self) -> None:
-        # nothing to build: the in-memory indexes are maintained on write
-        return None
+        """Nothing to build (the indexes are maintained on write) — but refuse to
+        mix embeddings: the stored vectors must match the configured model."""
+        from ..config import get_settings
+
+        settings = get_settings()
+        current = schema_signature(settings)
+        if self._chunks and schema_guard_decision(
+            self._signature, current, settings.schema_guard_mode
+        ):
+            log.warning(SCHEMA_MISMATCH_MSG)
+        if self._signature != current:
+            await self._write(lambda: (("signature", current), None))
 
     async def verify_connectivity(self) -> None:
         return None  # always reachable (in-process)
 
     async def close(self) -> None:
-        if self._path:
-            # _vec_cache is recomputable; don't bloat the snapshot with it
-            skip = {"_path", "_vec_cache"}
-            state = {k: v for k, v in self.__dict__.items() if k not in skip}
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self._path, "wb") as f:
-                pickle.dump(state, f)
-
-    # ── index maintenance ────────────────────────────────────────────────────
-    def _index_chunk(self, rec: dict[str, Any]) -> None:
-        cid = rec["id"]
-        # lexical: text + summary + context (contextual BM25)
-        blob = " ".join(
-            x for x in (rec.get("text"), rec.get("summary"), rec.get("context")) if x
-        )
-        tokens = _tokenize(blob)
-        self._doc_len[cid] = len(tokens)
-        tf: dict[str, int] = {}
-        for t in tokens:
-            tf[t] = tf.get(t, 0) + 1
-        for t, c in tf.items():
-            self._postings.setdefault(t, {})[cid] = c
-        # keyword adjacency
-        for kw in {k.lower() for k in rec.get("keywords") or []}:
-            self._keyword_index.setdefault(kw, set()).add(cid)
-
-    def _deindex_chunk(self, cid: str) -> None:
-        rec = self._chunks.get(cid)
-        if rec is None:
+        for column in self._columns.values():
+            column.ann_off = True  # a graph half built is not worth waiting for
+        if self._ann_builds:
+            await asyncio.gather(*self._ann_builds, return_exceptions=True)
+        if self._files is None or self._files._lock is None:
             return
-        blob = " ".join(
-            x for x in (rec.get("text"), rec.get("summary"), rec.get("context")) if x
-        )
-        for t in set(_tokenize(blob)):
-            posting = self._postings.get(t)
-            if posting:
-                posting.pop(cid, None)
-                if not posting:
-                    self._postings.pop(t, None)
-        for kw in {k.lower() for k in rec.get("keywords") or []}:
-            s = self._keyword_index.get(kw)
-            if s:
-                s.discard(cid)
-                if not s:
-                    self._keyword_index.pop(kw, None)
-        self._doc_len.pop(cid, None)
+        async with self._write_lock:  # after the writes still under way
+            try:
+                if self._files.journal_bytes or not self._files.path.exists():
+                    self._fold()
+            finally:
+                self._files.release()
+
+    def _state(self) -> dict[str, Any]:
+        return {
+            "format": 2,
+            "signature": self._signature,
+            "_docs": self._docs,
+            "_chunks": self._chunks,
+            "_doc_chunks": self._doc_chunks,
+            "_feedback": self._feedback,
+        }
+
+    # ── writes: journal first, then memory ───────────────────────────────────
+    async def _write(self, change: Callable[[], tuple[tuple | None, Any]]) -> Any:
+        """Make one write. `change` reads the current state and returns (journal
+        entry or None for nothing to do, result); its result is returned.
+
+        The disk is waited for in a thread, so searches go on meanwhile (an fsync
+        on a busy disk can take seconds). Writes run one after another, each from
+        reading the state to applying the change, and to the end even if the caller
+        is cancelled: a half-written journal entry would damage the next one."""
+        if self._files is None:
+            op, result = change()
+            if op is not None:
+                self._apply(op)
+            return result
+
+        async def run() -> Any:
+            async with self._write_lock:
+                op, result = change()
+                if op is not None:
+                    await asyncio.to_thread(self._files.append, op)
+                    self._apply(op)
+                    limit = max(
+                        _COMPACT_MIN_BYTES,
+                        2 * self._files.snapshot_bytes,
+                        self._compact_above,
+                    )
+                    if self._files.journal_bytes > limit:
+                        await asyncio.to_thread(self._fold)
+                return result
+
+        task = asyncio.get_running_loop().create_task(run())
+        self._writes.add(task)
+        task.add_done_callback(self._writes.discard)
+        return await asyncio.shield(task)
+
+    def _fold(self) -> None:
+        """Fold the journal into a new snapshot. Failing (a full disk) loses
+        nothing, since every write is in the journal: report it and go on, but try
+        again only once the journal has grown by half."""
+        try:
+            self._files.write_snapshot(self._state())
+            self._compact_above = 0
+        except OSError:
+            log.exception("engramdb: could not write a snapshot; the journal is kept")
+            self._compact_above = int(1.5 * self._files.journal_bytes)
+
+    def _apply(self, op: tuple) -> None:
+        """Apply one write (live, or replayed from the journal)."""
+        kind, *args = op
+        if kind == "save":
+            self._put_document(*args)
+        elif kind == "drop":
+            self._drop_document(*args)
+        elif kind == "docs":  # replaced metadata of existing documents
+            for doc_id, doc in args[0].items():
+                self._unkey(doc_id)
+                self._docs[doc_id] = doc
+                self._key(doc_id)
+        elif kind == "feedback":
+            self._feedback.append(args[0])
+        elif kind == "signature":
+            self._signature = args[0]
+        else:
+            raise ValueError(f"unknown engramdb journal entry {kind!r}")
+
+    def _key(self, doc_id: str) -> None:
+        key = self._docs[doc_id].get("supersede_key")
+        if key:
+            self._key_docs.setdefault(key, set()).add(doc_id)
+
+    def _unkey(self, doc_id: str) -> None:
+        key = self._docs.get(doc_id, {}).get("supersede_key")
+        if key and key in self._key_docs:
+            self._key_docs[key].discard(doc_id)
+            if not self._key_docs[key]:
+                del self._key_docs[key]
+
+    def _put_document(
+        self, doc_id: str, doc: dict[str, Any], recs: list[dict[str, Any]]
+    ) -> None:
+        self._drop_document(doc_id)
+        self._docs[doc_id] = doc
+        self._key(doc_id)
+        for rec in recs:
+            self._put_chunk(rec)
+        self._doc_chunks[doc_id] = [
+            r["id"] for r in sorted(recs, key=lambda r: r["seq"])
+        ]
+
+    def _put_chunk(self, rec: dict[str, Any]) -> None:
+        cid = rec["id"]
+        if self._free:
+            slot = self._free.pop()
+            self._slot_chunk[slot] = cid
+        else:
+            slot = len(self._slot_chunk)
+            self._slot_chunk.append(cid)
+        self._slot[cid] = slot
+        self._chunks[cid] = rec
+        for prop, vec in rec["embeddings"].items():
+            column = self._columns.get(prop)
+            if column is None:
+                column = self._columns[prop] = VectorColumn(len(vec), self._quant)
+            # the record keeps a view of the column's row: one copy in memory
+            rec["embeddings"][prop] = column.put(slot, vec)
+        self._lexical.add(slot, _lexical_text(rec))
+        self._keyword_index.add(slot, _keywords(rec))
+        self._tenant_slots.setdefault(rec.get("tenant_id"), set()).add(slot)
 
     def _drop_document(self, doc_id: str) -> int:
-        n = 0
-        for cid in self._doc_chunks.pop(doc_id, []):
-            self._deindex_chunk(cid)
-            self._chunks.pop(cid, None)
-            n += 1
+        cids = self._doc_chunks.pop(doc_id, [])
+        for cid in cids:
+            rec = self._chunks.pop(cid)
+            slot = self._slot.pop(cid)
+            self._slot_chunk[slot] = None
+            for prop in rec["embeddings"]:
+                self._columns[prop].drop(slot)
+            self._lexical.remove(slot, _lexical_text(rec))
+            self._keyword_index.remove(slot, _keywords(rec))
+            tenant = self._tenant_slots[rec.get("tenant_id")]
+            tenant.discard(slot)
+            if not tenant:
+                del self._tenant_slots[rec.get("tenant_id")]
+            self._free.append(slot)
+        self._unkey(doc_id)
         self._docs.pop(doc_id, None)
-        if n:
-            self._vec_dirty = True
-        return n
+        if not self._chunks:
+            self._columns = {}  # an emptied store accepts a new embedding dimension
+        return len(cids)
 
-    def _rebuild_vectors(self) -> None:
-        """(Re)build the per-channel vector index used for search.
-
-        One entry per embedding property: parallel id + tenant arrays plus either a
-        usearch ANN **index** (sub-linear search; the production path) or, when
-        usearch is absent, an L2-normalized (N × dim) **matrix** for an exact
-        matmul. Rebuilt lazily when chunks change."""
-        by_prop: dict[str, list[tuple[str, Any, Any, str]]] = {}
-        for rec in self._chunks.values():
-            for prop, vec in rec["embeddings"].items():
-                by_prop.setdefault(prop, []).append(
-                    (rec["id"], vec, rec.get("tenant_id"), rec["doc_id"])
-                )
-        cache: dict[str, dict[str, Any]] = {}
-        for prop, rows in by_prop.items():
-            mat = np.asarray([v for _, v, _, _ in rows], dtype=np.float32)
-            norms = np.linalg.norm(mat, axis=1, keepdims=True)
-            norms[norms == 0] = 1.0
-            mat = mat / norms
-            entry: dict[str, Any] = {
-                "ids": [cid for cid, _, _, _ in rows],
-                "tenants": np.asarray([t for _, _, t, _ in rows], dtype=object),
-                # parallel doc ids for the document-level `doc_ids` scope filter
-                "docs": np.asarray([d for _, _, _, d in rows], dtype=object),
+    # ── vector search ────────────────────────────────────────────────────────
+    def _scope_slots(
+        self, tenant_id: str | list[str] | None, doc_ids: list[str] | None
+    ) -> np.ndarray | None:
+        """The slots a scoped read may surface; None = unscoped."""
+        scopes = tenant_scopes(tenant_id)
+        if scopes is None and doc_ids is None:
+            return None
+        if doc_ids is None:
+            slots = {s for t in scopes for s in self._tenant_slots.get(t, ())}
+        else:
+            slots = {
+                self._slot[cid]
+                for doc_id in doc_ids
+                for cid in self._doc_chunks.get(doc_id, ())
+                if scopes is None or self._chunks[cid].get("tenant_id") in scopes
             }
-            if self._quant == "b1":
-                # binary quantization (1 bit/dim → the cache holds vectors 32×
-                # smaller than f32): a packed-bit **hamming shortlist** then an
-                # **exact-cosine rescore** of that shortlist (2-stage), so the final
-                # ranking is full-precision — the binary stage only has to keep the
-                # right docs in a generous shortlist, not order them. The rescore
-                # reads the f32 vectors from the chunk store (no duplicate matrix
-                # in the cache). The full 32× *RAM* win additionally needs those
-                # chunk embeddings out of core (the on-disk/mmap segment format);
-                # in this in-memory prototype they stay resident for MMR/dedup.
-                # usearch's own quantizers don't do this rescore, so b1 is a
-                # self-contained code path.
-                entry["codes"] = np.packbits(mat > 0, axis=1)
-            elif _USEARCH:
-                # dtype quantizes the stored vectors (f16/i8) for memory; the
-                # query stays f32 and usearch de-quantizes for scoring
-                idx = _UIndex(ndim=mat.shape[1], metric="cos", dtype=self._quant)
-                idx.add(np.arange(len(rows), dtype=np.int64), mat)
-                entry["index"] = idx
-            else:
-                entry["mat"] = mat
-            cache[prop] = entry
-        self._vec_cache = cache
-        self._vec_dirty = False
+        out = np.fromiter(slots, dtype=np.int64, count=len(slots))
+        out.sort()
+        return out
 
     def _cosine_topk(
         self, prop: str, embedding: list[float], k: int,
         tenant_id: str | list[str] | None,
         doc_ids: list[str] | None = None,
     ) -> list[tuple[str, float]]:
-        """Top-k (chunk_id, cosine) for one channel — ANN index when available,
-        exact matmul otherwise. Scope filtering (tenant scopes and/or a
-        document-id set) over-fetches the index then keeps the caller's k (same
-        trick as the per-tenant ef_search bump elsewhere)."""
-        if self._vec_dirty:
-            self._rebuild_vectors()
-        entry = self._vec_cache.get(prop)
-        if not entry or not entry["ids"] or k <= 0:
+        """Top-k (chunk_id, cosine) for one channel, best first.
+
+        Exact whenever the rows to consider — the scope, or the whole corpus — are
+        at most `ann_threshold`. Above that the ANN graph answers (over-fetched in
+        proportion to how selective the scope is), and a scoped read it leaves
+        short of k is redone exactly: filtering a global top-N would otherwise
+        silently lose a small scope inside a large corpus."""
+        column = self._columns.get(prop)
+        if column is None or not column.count or k <= 0:
             return []
-        scopes = tenant_scopes(tenant_id)
-        allowed = list(doc_ids) if doc_ids is not None else None
-        allowed_set = set(allowed) if allowed is not None else None
-        ids, tenants, docs = entry["ids"], entry["tenants"], entry["docs"]
         q = np.asarray(embedding, dtype=np.float32)
+        if q.shape != (column.dim,):
+            raise ValueError(
+                f"query embedding has {q.size} dimensions, the stored vectors have "
+                f"{column.dim} — was the embedding model changed without re-ingesting?"
+            )
         q = q / (float(np.linalg.norm(q)) or 1.0)
-        n = len(ids)
+        scope = self._scope_slots(tenant_id, doc_ids)
+        size = column.count if scope is None else len(scope)
+        if column.ann_wants_build(self._ann_threshold):
+            self._schedule_ann(column)
 
-        if "codes" in entry:  # b1: hamming shortlist → exact-cosine rescore
-            codes = entry["codes"]
-            qbits = np.packbits(q > 0)
-            ham = _POPCOUNT[np.bitwise_xor(codes, qbits)].sum(axis=1, dtype=np.int32)
-            if scopes is not None:
-                ham[~np.isin(tenants, scopes)] = np.iinfo(np.int32).max  # drop
-            if allowed is not None:
-                ham[~np.isin(docs, allowed)] = np.iinfo(np.int32).max  # drop
-            shortlist = min(n, k * _B1_RESCORE_MULT)
-            cand = (
-                np.argpartition(ham, shortlist - 1)[:shortlist]
-                if shortlist < n
-                else np.arange(n)
+        if size <= self._ann_threshold:
+            hits = column.exact(q, k, column.live_slots() if scope is None else scope)
+        elif self._quant == "b1":
+            hits = column.hamming(
+                q, k, column.live_slots() if scope is None else scope, _B1_RESCORE_MULT
             )
-            # rescore the shortlist with exact cosine, reading the f32 vectors from
-            # the chunk store (the cache keeps only the bits, not a second matrix)
-            cmat = np.asarray(
-                [self._chunks[ids[int(i)]]["embeddings"][prop] for i in cand],
-                dtype=np.float32,
-            )
-            cnorm = np.linalg.norm(cmat, axis=1, keepdims=True)
-            cnorm[cnorm == 0] = 1.0
-            cscore = (cmat / cnorm) @ q  # exact cosine on the shortlist (rescore)
-            out = []
-            for si in np.argsort(-cscore):
-                i = int(cand[si])
-                if scopes is not None and tenants[i] not in scopes:
-                    continue
-                if allowed_set is not None and docs[i] not in allowed_set:
-                    continue
-                out.append((ids[i], float(cscore[si])))
-                if len(out) >= k:
-                    break
-            return out
+        elif column.ann_ready():
+            fetch = scoped_fetch_k(k, scope is not None, self._tenant_overfetch)
+            if scope is not None:
+                fetch = max(fetch, math.ceil(1.5 * k * column.count / size))
+            hits = column.approximate(q, k, fetch, scope)
+            if scope is not None and len(hits) < min(k, size):
+                hits = column.exact(q, k, scope)
+        else:  # the graph is still being built (or usearch is not installed)
+            hits = column.exact(q, k, column.live_slots() if scope is None else scope)
+        return [(self._slot_chunk[slot], score) for slot, score in hits]
 
-        if "index" in entry:
-            # honor TENANT_OVERFETCH like the other backends (was a hardcoded k*8);
-            # a doc_ids filter over-fetches the same way (post-index predicate)
-            scoped = scopes is not None or allowed is not None
-            count = scoped_fetch_k(k, scoped, self._tenant_overfetch, cap=n)
-            m = entry["index"].search(q, count)
-            out = []
-            for key, dist in zip(np.atleast_1d(m.keys), np.atleast_1d(m.distances), strict=False):
-                i = int(key)
-                if scopes is not None and tenants[i] not in scopes:
-                    continue
-                if allowed_set is not None and docs[i] not in allowed_set:
-                    continue
-                out.append((ids[i], 1.0 - float(dist)))  # cos: sim = 1 - distance
-                if len(out) >= k:
-                    break
-            return out
+    def _schedule_ann(self, column: VectorColumn) -> None:
+        async def build() -> None:
+            try:
+                await column.build_ann()
+            except Exception:
+                column.ann_off = True  # or every search would start another one
+                log.exception("engramdb: ANN build failed; searches stay exact")
 
-        scores = entry["mat"] @ q  # exact cosine (rows already normalized)
-        if scopes is not None:
-            scores = np.where(np.isin(tenants, scopes), scores, -np.inf)
-        if allowed is not None:
-            scores = np.where(np.isin(docs, allowed), scores, -np.inf)
-        kk = min(k, n)
-        idx = np.argpartition(-scores, kk - 1)[:kk] if kk < n else np.arange(n)
-        idx = idx[np.argsort(-scores[idx])]
-        return [(ids[i], float(scores[i])) for i in idx if scores[i] != -np.inf]
+        column._touched = set()  # claims the build before the task first runs
+        task = asyncio.get_running_loop().create_task(build())
+        self._ann_builds.add(task)
+        task.add_done_callback(self._ann_builds.discard)
 
     # ── documents ────────────────────────────────────────────────────────────
     async def save_document(
         self, doc_id: str, title: str, sources: list[str], chunks: list[dict[str, Any]]
     ) -> None:
-        # replace any previous version (keeps re-ingest idempotent)
-        existing = self._docs.get(doc_id)
-        created_at = existing["created_at"] if existing else time.time()
-        self._drop_document(doc_id)
-        self._docs[doc_id] = {
-            "title": title, "sources": list(sources), "created_at": created_at,
-        }
-        ordered: list[str] = []
-        for ch in chunks:
-            rec = {
+        """Store a document, replacing any previous version in one step. A save is
+        a new assertion: it is dated now and clears any invalidation."""
+        recs = [
+            {
                 "id": ch["id"],
                 "doc_id": doc_id,
                 "seq": ch["seq"],
@@ -345,21 +431,40 @@ class EngramDBStore:
                 "tenant_id": ch.get("tenant_id"),
                 "context": ch.get("context") or "",
                 "embeddings": {
-                    p: np.asarray(v, dtype=np.float32)
-                    for p, v in ch["embeddings"].items()
+                    p: np.array(v, dtype=np.float32) for p, v in ch["embeddings"].items()
                 },
             }
-            self._chunks[rec["id"]] = rec
-            self._index_chunk(rec)
-            ordered.append(rec["id"])
-        ordered.sort(key=lambda c: self._chunks[c]["seq"])
-        self._doc_chunks[doc_id] = ordered
-        self._vec_dirty = True
+            for ch in chunks
+        ]
+
+        def change():
+            self._check_dimensions(doc_id, recs)
+            doc = {"title": title, "sources": list(sources), "created_at": _now()}
+            return ("save", doc_id, doc, recs), None
+
+        await self._write(change)
+
+    def _check_dimensions(self, doc_id: str, recs: list[dict[str, Any]]) -> None:
+        """Reject vectors that do not fit the stored ones before anything is
+        written — unless this document is all there is to replace."""
+        replaces_all = len(self._doc_chunks.get(doc_id, ())) == len(self._chunks)
+        dims = {} if replaces_all else {p: c.dim for p, c in self._columns.items()}
+        for rec in recs:
+            for prop, vec in rec["embeddings"].items():
+                want = dims.setdefault(prop, len(vec))
+                if vec.shape != (want,):
+                    raise ValueError(
+                        f"{prop} has {vec.size} dimensions, the store holds {want} — "
+                        "was the embedding model changed without re-ingesting?"
+                    )
 
     async def delete_document(self, doc_id: str) -> int | None:
-        if doc_id not in self._docs:
-            return None
-        return self._drop_document(doc_id)
+        def change():
+            if doc_id not in self._docs:
+                return None, None
+            return ("drop", doc_id), len(self._doc_chunks.get(doc_id, []))
+
+        return await self._write(change)
 
     async def get_document(self, doc_id: str) -> dict[str, Any] | None:
         doc = self._docs.get(doc_id)
@@ -373,55 +478,115 @@ class EngramDBStore:
             "sources": list(doc["sources"]),
             "chunk_count": len(cids),
             "keywords": keywords,
+            "tenant_id": self._chunks[cids[0]].get("tenant_id") if cids else None,
+            "supersede_key": doc.get("supersede_key"),
         }
 
     async def add_document_source(self, doc_id: str, source: str) -> None:
-        doc = self._docs.get(doc_id)
-        if doc and source not in doc["sources"]:
-            doc["sources"].append(source)
+        def change():
+            doc = self._docs.get(doc_id)
+            if doc is None or source in doc["sources"]:
+                return None, None
+            return self._changed(doc_id, sources=[*doc["sources"], source]), None
+
+        await self._write(change)
+
+    def _changed(self, doc_id: str, **changes: Any) -> tuple:
+        """Journal entry for new metadata of one document."""
+        return ("docs", {doc_id: {**self._docs[doc_id], **changes}})
 
     async def invalidate_document(self, doc_id: str) -> bool:
         # bi-temporal stage 1: non-destructive supersession marker; a full
-        # re-ingest (delete + save) creates a fresh doc entry and so reinstates
-        doc = self._docs.get(doc_id)
-        if doc is None:
-            return False
-        doc["invalidated_at"] = time.time()  # snapshot-persisted on close()
-        return True
+        # re-ingest creates a fresh doc entry and so reinstates
+        def change():
+            if doc_id not in self._docs:
+                return None, False
+            if self._docs[doc_id].get("invalidated_at"):  # the first end counts
+                return None, True
+            return self._changed(doc_id, invalidated_at=_now()), True
+
+        return await self._write(change)
 
     async def invalidated_documents(self, doc_ids: list[str]) -> set[str]:
         return {
             d for d in doc_ids if self._docs.get(d, {}).get("invalidated_at")
         }
 
+    async def documents_with_key(self, key: str) -> list[str]:
+        return self._valid_with_key(key)
+
+    def _valid_with_key(self, key: str) -> list[str]:
+        return sorted(
+            d for d in self._key_docs.get(key, ()) if not self._docs[d].get("invalidated_at")
+        )
+
+    async def supersede_documents(self, doc_id: str, key: str) -> list[str]:
+        def change():
+            doc = self._docs.get(doc_id)
+            if doc is None:
+                return None, []
+            old = [d for d in self._valid_with_key(key) if d != doc_id]
+            # closing the old interval exactly where the new one opens leaves no
+            # instant at which both, or neither, were valid. (An older document
+            # given the key later takes over now, not back when it was first stored.)
+            now = _now()
+            changes = {
+                d: {
+                    **self._docs[d],
+                    "invalidated_at": doc["created_at"]
+                    if doc["created_at"] >= self._docs[d]["created_at"]
+                    else now,
+                    "superseded_by": doc_id,
+                }
+                for d in old
+            }
+            return ("docs", {**changes, doc_id: {**doc, "supersede_key": key}}), old
+
+        return await self._write(change)
+
+    async def documents_valid_at(self, timestamp: float) -> list[str]:
+        return [
+            doc_id
+            for doc_id, doc in self._docs.items()
+            if doc["created_at"] <= timestamp
+            and (not doc.get("invalidated_at") or doc["invalidated_at"] > timestamp)
+        ]
+
     async def remove_document_source(
         self, doc_id: str, source: str
     ) -> dict[str, Any] | None:
-        doc = self._docs.get(doc_id)
-        if doc is None:
-            return None
-        # shared reference-counting rule (fixes two drifts vs neo4j/pgvector:
-        # removing a never-present source no longer tears down an already-
-        # unreferenced document, and the keep-case reports deleted_chunks=0)
-        remaining, was_present = source_removal_outcome(doc["sources"], source)
-        if not should_delete_document(remaining, was_present):
-            doc["sources"] = remaining
-            return removal_kept(remaining)
-        deleted_chunks = self._drop_document(doc_id)
-        return removal_deleted(deleted_chunks)
+        def change():
+            doc = self._docs.get(doc_id)
+            if doc is None:
+                return None, None
+            # shared reference-counting rule (see store_common)
+            remaining, was_present = source_removal_outcome(doc["sources"], source)
+            if should_delete_document(remaining, was_present):
+                chunk_count = len(self._doc_chunks.get(doc_id, []))
+                return ("drop", doc_id), removal_deleted(chunk_count)
+            op = self._changed(doc_id, sources=remaining) if was_present else None
+            return op, removal_kept(remaining)
+
+        return await self._write(change)
 
     async def list_documents(self) -> list[dict[str, Any]]:
-        out = []
-        for doc_id, doc in self._docs.items():
-            out.append({
+        def iso(ts: float | None) -> str | None:
+            return datetime.fromtimestamp(ts, UTC).isoformat() if ts else None
+
+        return [
+            {
                 "id": doc_id,
                 "title": doc["title"],
                 "sources": list(doc["sources"]),
-                "created_at": None,
+                "created_at": iso(doc["created_at"]),
                 "chunk_count": len(self._doc_chunks.get(doc_id, [])),
-            })
-        out.sort(key=lambda d: self._docs[d["id"]]["created_at"], reverse=True)
-        return out
+                "invalidated_at": iso(doc.get("invalidated_at")),
+                "superseded_by": doc.get("superseded_by"),
+            }
+            for doc_id, doc in sorted(
+                self._docs.items(), key=lambda x: x[1]["created_at"], reverse=True
+            )
+        ]
 
     async def fetch_document_chunks(
         self, doc_id: str, embedding_props: list[str]
@@ -467,7 +632,9 @@ class EngramDBStore:
         return {
             "id": rec["id"], "doc_id": rec["doc_id"], "text": rec["text"],
             "summary": rec["summary"], "keywords": list(rec["keywords"]),
-            "content_embedding": rec["embeddings"]["content_embedding"].tolist(),
+            # a copy, not the row view: the slot may be rewritten by a concurrent
+            # ingest while this search awaits the reranker
+            "content_embedding": rec["embeddings"]["content_embedding"].copy(),
             "tenant_id": rec.get("tenant_id"), "score": score,
         }
 
@@ -483,42 +650,12 @@ class EngramDBStore:
             )
         ]
 
-    def _bm25(self, query: str, tenant_id: str | None) -> dict[str, float]:
-        terms = _tokenize(query)
-        if not terms or not self._doc_len:
-            return {}
-        n = len(self._doc_len)
-        avgdl = sum(self._doc_len.values()) / n
-        scores: dict[str, float] = {}
-        for t in set(terms):
-            posting = self._postings.get(t)
-            if not posting:
-                continue
-            idf = math.log(1 + (n - len(posting) + 0.5) / (len(posting) + 0.5))
-            for cid, tf in posting.items():
-                dl = self._doc_len.get(cid, 0)
-                denom = tf + _BM25_K1 * (1 - _BM25_B + _BM25_B * dl / avgdl)
-                scores[cid] = scores.get(cid, 0.0) + idf * (tf * (_BM25_K1 + 1)) / denom
-        return scores
-
     async def fulltext_search(
         self, query: str, k: int, tenant_id: str | list[str] | None = None,
         doc_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        scores = self._bm25(query, tenant_id)
-        ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-        allowed = set(doc_ids) if doc_ids is not None else None
-        out = []
-        for cid, s in ranked:
-            rec = self._chunks.get(cid)
-            if rec is None or not self._tenant_ok(rec, tenant_id):
-                continue
-            if not self._doc_ok(rec, allowed):
-                continue
-            out.append(self._hit(rec, s))
-            if len(out) >= k:
-                break
-        return out
+        hits = self._lexical.search(query, k, self._scope_slots(tenant_id, doc_ids))
+        return [self._hit(self._chunks[self._slot_chunk[slot]], s) for slot, s in hits]
 
     async def fetch_siblings(
         self, seed_ids: list[str], keyword_sibling_limit: int, sequence_max_hops: int
@@ -549,24 +686,30 @@ class EngramDBStore:
                                          "after" if off > 0 else "before",
                                          abs(off), 1.0))
             # HAS_KEYWORD: chunks sharing a keyword, top-N by shared count
-            shared: dict[str, int] = {}
-            for kw in {k.lower() for k in seed.get("keywords") or []}:
-                for cid in self._keyword_index.get(kw, ()):
-                    if cid != sid and cid not in seeds:
-                        shared[cid] = shared.get(cid, 0) + 1
-            for cid, count in sorted(
-                shared.items(), key=lambda x: x[1], reverse=True
-            )[:keyword_sibling_limit]:
-                out.append(self._sib(seed, self._chunks[cid], "keyword",
-                                     "lateral", 1, float(count)))
+            for slot, count in self._keyword_neighbours(seed, seeds, keyword_sibling_limit):
+                sib = self._chunks[self._slot_chunk[slot]]
+                out.append(self._sib(seed, sib, "keyword", "lateral", 1, count))
         return out
+
+    def _keyword_neighbours(
+        self, seed: dict[str, Any], exclude: set[str], limit: int
+    ) -> list[tuple[int, float]]:
+        """(slot, shared keyword count), strongest first."""
+        found = [self._keyword_index.arrays(kw) for kw in _keywords(seed)]
+        slots = [f[0] for f in found if f is not None]
+        if not slots:
+            return []
+        shared = np.bincount(np.concatenate(slots), minlength=len(self._slot_chunk))
+        shared[[self._slot[cid] for cid in exclude if cid in self._slot]] = 0
+        near = np.flatnonzero(shared)
+        return top_scored(near, shared[near].astype(np.float64), limit)
 
     def _sib(self, seed, sib, via, direction, distance, strength) -> dict[str, Any]:
         return {
             "seed_id": seed["id"], "id": sib["id"], "doc_id": sib["doc_id"],
             "text": sib["text"], "summary": sib["summary"],
             "keywords": list(sib["keywords"]),
-            "content_embedding": sib["embeddings"]["content_embedding"].tolist(),
+            "content_embedding": sib["embeddings"]["content_embedding"].copy(),
             "tenant_id": sib.get("tenant_id"), "via": via, "direction": direction,
             "distance": distance, "strength": strength,
         }
@@ -609,22 +752,19 @@ class EngramDBStore:
         exclude_doc_id: str | None = None,
         tenant_id: str | list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        # full ranked list via the matmul, then apply min_sim + exclude_doc_id
-        # (this is the ingest-time dedup primitive, not the search hot path)
-        ranked = self._cosine_topk(
-            "content_embedding", embedding, len(self._chunks), tenant_id
-        )
+        # the excluded document's own chunks may fill the top, so look past them
+        own = len(self._doc_chunks.get(exclude_doc_id, ())) if exclude_doc_id else 0
         out = []
-        for cid, sim in ranked:
-            if sim < min_sim:
+        for cid, sim in self._cosine_topk(
+            "content_embedding", embedding, k + own, tenant_id
+        ):
+            if sim < min_sim or len(out) >= k:
                 break
             rec = self._chunks[cid]
             if exclude_doc_id and rec["doc_id"] == exclude_doc_id:
                 continue
             out.append({"id": rec["id"], "doc_id": rec["doc_id"],
                         "seq": rec["seq"], "text": rec["text"], "sim": sim})
-            if len(out) >= k:
-                break
         return out
 
     async def get_near_dup_links(self, chunk_ids: list[str]) -> dict[str, str]:
@@ -654,16 +794,19 @@ class EngramDBStore:
         query_id: str | None = None,
         query_embedding: list[float] | None = None,
     ) -> int:
-        valid = [c for c in used_chunk_ids if c in self._chunks]
-        if valid:
+        def change():
+            valid = [c for c in used_chunk_ids if c in self._chunks]
+            if not valid:
+                return None, 0
             rec: dict[str, Any] = {
                 "query": query, "query_id": query_id, "chunk_ids": valid
             }
             if query_embedding is not None:
                 v = np.asarray(query_embedding, dtype=np.float32)
                 rec["q_emb"] = v / (float(np.linalg.norm(v)) or 1.0)  # store normalized
-            self._feedback.append(rec)
-        return len(valid)
+            return ("feedback", rec), len(valid)
+
+        return await self._write(change)
 
     async def memory_candidates(
         self,
@@ -684,7 +827,8 @@ class EngramDBStore:
         allowed = set(doc_ids) if doc_ids is not None else None
         q = np.asarray(query_embedding, dtype=np.float32)
         q = q / (float(np.linalg.norm(q)) or 1.0)
-        sims = np.stack([f["q_emb"] for f in fb]) @ q  # cosine (rows normalized)
+        with one_blas_thread():
+            sims = np.stack([f["q_emb"] for f in fb]) @ q  # cosine (rows normalized)
         scored: dict[str, float] = {}
         for i in np.argsort(-sims)[: max(0, int(max_neighbors))]:
             s = float(sims[i])
@@ -729,7 +873,9 @@ class EngramDBStore:
 @STORES.register("engramdb")
 def _make_engramdb_store(settings: Settings) -> EngramDBStore:
     return EngramDBStore(
-        getattr(settings, "engramdb_path", "") or None,
-        getattr(settings, "engramdb_quantization", "f32") or "f32",
-        tenant_overfetch=getattr(settings, "tenant_overfetch", 8),
+        settings.engramdb_path or None,
+        settings.engramdb_quantization or "f32",
+        tenant_overfetch=settings.tenant_overfetch,
+        ann_threshold=settings.engramdb_ann_threshold,
+        fsync=settings.engramdb_fsync,
     )
