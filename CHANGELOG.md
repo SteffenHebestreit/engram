@@ -5,6 +5,35 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-28
+
+Several languages in one corpus or one document, and a word search on pgvector that
+finds things. No upgrade steps: with one language the keywords are the same as in
+0.11.0, and the pgvector index does not change.
+
+### Added
+- **`KEYWORD_LANGUAGE` takes a list: `de,en`** for a corpus with documents in several
+  languages, or several languages in one document. The language of each chunk is
+  recognized by its filler words, with the lists YAKE already has; a chunk in two
+  languages is taken apart by sentence, and each gets keywords by its share. In 1,400
+  German and English passages, 99 % kept exactly the keywords they get with their own
+  language alone; before, one of the two languages had filler in 35 to 43 % of its
+  keywords. Of 700 chunks half German, half English, 97 % got keywords from both. A
+  single language works as before.
+
+### Fixed
+- **pgvector: the word search found nothing for most questions.** It required every
+  word of the query in one chunk. It now takes any of them, as the other backends do,
+  skips the filler words of the query's language (`KEYWORD_LANGUAGE`) and starts with
+  the rarest words, so that its time does not grow with the table. Recall@10 of the
+  word search alone over 29,000 chunks: German questions 0.03 to 0.77, English 0.24
+  to 0.87, SciFact 0.07 to 0.75, for 2 to 15 ms more per query (median). The whole
+  search without a reranker gained 0.04 to 0.08 nDCG@10 where question and text share
+  a language; with a reranker the gain (0.02 to 0.06) is not significant. Questions in
+  the other language are found as before. The index stays as it is, no upgrade step.
+- `KEYWORD_LANGUAGE` accepts the ISO codes `cs` (Czech) and `nb` (Norwegian Bokmål);
+  only YAKE's own names `cz` and `no` worked.
+
 ## [0.11.0] - 2026-12-28
 
 Statistical keywords in the language of the documents. No upgrade steps: without

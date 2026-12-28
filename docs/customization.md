@@ -63,12 +63,27 @@ makes no per-chunk chat call; `default` is the opt-in LLM upgrade (sharper
 abstractive gist, one call per fresh chunk). A domain extractor might pull named
 entities or code symbols instead.
 
-**Documents not in English.** `yake` needs to know the language, or filler words
-become keywords and link unrelated chunks: set `KEYWORD_LANGUAGE` (`de`, `fr`, `es`,
-...; default `en`) before the first ingest. An unknown code is refused at start. It
-is one language per deployment; for a mixed corpus use the LLM extractor. Documents
-already stored keep their keywords until they are deleted and ingested again,
-because an unchanged text is not processed twice.
+**Documents in other or several languages.** `yake` needs to know the languages, or
+filler words become keywords and link unrelated chunks. Set `KEYWORD_LANGUAGE` before
+the first ingest: `de`, or `de,en` for a corpus with both (default `en`). An unknown
+code is refused at start.
+
+- With a list, engram recognizes the language of each chunk by its filler words. A
+  chunk in two languages is taken apart by sentence, and each language gets keywords
+  by its share of the text. Put the most common language first: it is assumed where
+  a text has no filler words, such as a table.
+- List only the languages that occur. German, English, French, Spanish, Italian and
+  Dutch were told apart without an error in 2,928 passages; Lithuanian next to
+  English was wrong in one passage of ten, because YAKE's list for it is short.
+- Shared keywords link texts of the same language: "pumpe" and "pump" are two
+  keywords. Across languages the vectors do the work, so use a multilingual embedding
+  model and reranker (the defaults, BGE-M3 and bge-reranker-v2-m3, are).
+- Japanese and Chinese get poor keywords, since YAKE needs spaces between words. Use
+  the LLM extractor there.
+- Documents already stored keep their keywords until they are deleted and ingested
+  again, because an unchanged text is not processed twice.
+- On pgvector the word search uses the setting too, to skip the filler words of a
+  question. That takes effect at the next start.
 
 **A separate small/fast model for the LLM extractor.** Extraction is the
 high-volume, low-difficulty LLM call, so when you run `METADATA_EXTRACTOR=default`

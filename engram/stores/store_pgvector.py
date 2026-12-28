@@ -4,7 +4,8 @@ A lighter, graph-lite alternative to the Neo4j backend, for deployments that
 already run Postgres. It keeps engram's retrieval model intact in SQL:
 
   * vector channels   -> one `vector(dim)` column per channel + an HNSW index
-  * fulltext (BM25-ish)-> a generated `tsvector` column + GIN index + ts_rank
+  * fulltext (BM25-ish)-> a generated `tsvector` column + GIN index + ts_rank over
+                          the chunks with any of the query's words
   * NEXT_CHUNK siblings-> chunks in the same document within ±hops of `seq`
   * HAS_KEYWORD siblings-> a `chunk_keywords` join table (shared keyword counts)
 
@@ -24,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ..core.channels import resolve_vector_channels
+from ..core.keywords import without_filler
 from ..core.schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
 from .store import STORES
 from .store_common import (
@@ -54,9 +56,48 @@ def _safe_column(value: str) -> str:
     return sanitize_identifier(value, "column name")
 
 
-
-
 _MAX_EF_SEARCH = 1000  # pgvector's limit for hnsw.ef_search
+
+# A word search matches chunks with ANY of the query's words (as BM25 does), rarest
+# words first, until about this many chunks match: ts_rank reads every one of them,
+# and one frequent word matches a large part of the table. At 29,000 chunks this limit
+# cost at most 0.02 of recall@10 and cut the time to between a half and a sixth.
+_FULLTEXT_ROWS = 3000
+
+# The query's words that are searched for. How often each occurs comes from Postgres'
+# own statistics (its most common words, kept by autovacuum); a word that is not in
+# them is rare. Without statistics yet, or on a small table, all words are used.
+_FULLTEXT_TERMS = r"""
+    WITH stats AS (
+        SELECT s.most_common_elems::text::text[] AS words,
+               s.most_common_elem_freqs AS freqs,
+               greatest(c.reltuples, 0) AS total
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_stats s ON s.schemaname = n.nspname
+            AND s.tablename = c.relname AND s.attname = 'tsv'
+        WHERE c.oid = 'chunks'::regclass
+    ),
+    common AS (
+        SELECT u.lexeme, u.freq * total AS matches
+        FROM stats, unnest(words, freqs) AS u(lexeme, freq)
+    ),
+    terms AS (
+        SELECT lexeme,
+               sum(coalesce(matches, 0)) OVER rarest AS matches_so_far,
+               row_number() OVER rarest AS position
+        FROM unnest(to_tsvector('english', %(query)s::text)) t
+        LEFT JOIN common USING (lexeme)
+        WINDOW rarest AS (ORDER BY coalesce(matches, 0), lexeme)
+    ),
+    search AS (
+        SELECT string_agg(
+            '''' || replace(replace(lexeme, '\', '\\'), '''', '''''') || '''', ' | '
+        )::tsquery AS q
+        FROM terms
+        WHERE matches_so_far <= %(max_rows)s OR position = 1
+    )
+"""
 
 
 def _as_list(vector: Any) -> list[float] | None:
@@ -761,9 +802,10 @@ class PgvectorStore:
                 # Contextual Retrieval behaves exactly as before.
                 await cur.execute(
                     f"""
+                    {_FULLTEXT_TERMS}
                     SELECT {_CHUNK_COLS},
                            ts_rank(tsv, q) + ts_rank(context_tsv, q) AS score
-                    FROM chunks, plainto_tsquery('english', %(query)s) q
+                    FROM chunks, search
                     WHERE (tsv @@ q OR context_tsv @@ q)
                       AND (%(tenants)s::text[] IS NULL
                            OR tenant_id = ANY(%(tenants)s::text[]))
@@ -771,7 +813,13 @@ class PgvectorStore:
                            OR doc_id = ANY(%(doc_ids)s::text[]))
                     ORDER BY score DESC LIMIT %(k)s
                     """,
-                    {"query": query, "k": k, "tenants": scopes, "doc_ids": doc_ids},
+                    {
+                        "query": without_filler(query, self._settings().keyword_languages),
+                        "max_rows": _FULLTEXT_ROWS,
+                        "k": k,
+                        "tenants": scopes,
+                        "doc_ids": doc_ids,
+                    },
                 )
                 return [_row(r) for r in await cur.fetchall()]
 

@@ -4,7 +4,7 @@ from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .core.channels import VectorChannel
-from .core.keywords import DEFAULT_LANGUAGE, parse_keyword_language
+from .core.keywords import DEFAULT_LANGUAGE, parse_keyword_languages
 from .core.profiles import GraphProfile
 
 # ENGRAM_MODE -> the layer-2 store backend it selects (see Settings.engram_mode)
@@ -252,17 +252,22 @@ class Settings(BaseSettings):
     # would trip every existing store on upgrade even when nothing was switched.
     metadata_extractor: str = "yake"
 
-    # language of the ingested texts, for the statistical keywords ("yake", also the
-    # fallback of "default"): "en", "de", "fr", ... With the wrong one, filler words
-    # become keywords and link unrelated chunks. One language per deployment; for
-    # mixed corpora use "default", an LLM needs no setting. Like the extractor itself
-    # it takes effect for newly extracted chunks only.
+    # languages of the ingested texts, for the statistical keywords ("yake", also the
+    # fallback of "default"): "de", or "de,en" for a mixed corpus, the most common one
+    # first. A language missing here has its filler words turned into keywords, which
+    # link unrelated chunks. Like the extractor itself it takes effect for newly
+    # extracted chunks only. pgvector's word search also uses it, to skip the filler
+    # words of a query.
     keyword_language: str = DEFAULT_LANGUAGE
 
     @field_validator("keyword_language")
     @classmethod
     def _known_keyword_language(cls, value: str) -> str:
-        return parse_keyword_language(value)
+        return parse_keyword_languages(value)
+
+    @property
+    def keyword_languages(self) -> tuple[str, ...]:
+        return tuple(self.keyword_language.split(","))
 
     # Contextual Retrieval (Anthropic): at ingest, an LLM writes a short
     # document-situating context per chunk, prepended to the chunk before

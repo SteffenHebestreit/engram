@@ -8,7 +8,7 @@ from typing import Protocol
 import httpx
 
 from ..config import get_settings
-from .keywords import keyword_extractor
+from .keywords import extract_keywords
 from .registry import Registry
 
 log = logging.getLogger(__name__)
@@ -122,10 +122,9 @@ async def extract_yake(client: httpx.AsyncClient, chunk: str) -> ExtractionResul
     endpoint and isn't bottlenecked on per-chunk generation. Switch to `default`
     for an LLM-written abstractive summary (an opt-in quality upgrade).
 
-    `KEYWORD_LANGUAGE` is the language of the texts (see core/keywords.py).
+    `KEYWORD_LANGUAGE` names the languages of the texts (see core/keywords.py).
     """
-    extractor = keyword_extractor(get_settings().keyword_language)
-    keywords = [kw.lower() for kw, _ in extractor.extract_keywords(chunk)]
+    keywords = extract_keywords(chunk, get_settings().keyword_languages)
     cleaned = chunk.strip()
     summary = re.split(r"(?<=[.!?])\s+", cleaned)[0][:300] if cleaned else ""
     return ExtractionResult(keywords=keywords, summary=summary)
