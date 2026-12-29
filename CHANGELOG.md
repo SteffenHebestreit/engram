@@ -5,6 +5,26 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-29
+
+A search with an empty scope list finds nothing instead of everything. Read the upgrade
+note if a client of yours sends empty lists.
+
+### Changed
+- **An empty `tenant_id` or `sources` list in a search finds nothing.** Until now `[]`
+  counted as "no filter", so a caller whose list of readable scopes came out empty got
+  the documents of all others. Leaving the field out, or sending `null`, still searches
+  everything. The search returns before it calls a model.
+
+### Fixed
+- The MCP `search` tool dropped an empty `tenant_id` or `sources` (list or string) and
+  so searched everything. It passes them on now, and they find nothing.
+
+### Upgrade notes
+- A client that sends `[]` (over MCP also `""`) to search everything must leave the
+  field out or send `null` instead.
+- Custom stores need no change: the search returns before it reaches them.
+
 ## [0.12.0] - 2026-12-28
 
 Several languages in one corpus or one document, and a word search on pgvector that

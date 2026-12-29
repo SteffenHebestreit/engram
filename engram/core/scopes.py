@@ -20,13 +20,14 @@ def tenant_scopes(tenant_id: str | list[str] | None) -> list[str] | None:
     scopes a caller may read is the caller/orchestrator's decision; engram does
     not hold an auth model (same trust contract as single-tenant reads).
 
-    A bare string is one scope; an empty list normalizes to None (unscoped).
+    A bare string is one scope. An empty list stays empty and matches nothing: a
+    caller that may read no scope must not end up reading all of them.
     """
     if tenant_id is None:
         return None
     if isinstance(tenant_id, str):
         return [tenant_id]
-    return list(tenant_id) or None
+    return list(tenant_id)
 
 
 def source_scopes(sources: str | list[str] | None) -> list[str] | None:
@@ -39,10 +40,10 @@ def source_scopes(sources: str | list[str] | None) -> list[str] | None:
     (Store.source_document_ids) and passes them into reads as `doc_ids` — the
     same plain membership test as the tenant filter, document-shaped, so the
     two compose (AND) without touching the write path. A bare string is one
-    source; an empty list normalizes to None (no filter).
+    source; an empty list stays empty and matches nothing (see tenant_scopes).
     """
     if sources is None:
         return None
     if isinstance(sources, str):
         return [sources]
-    return list(sources) or None
+    return list(sources)

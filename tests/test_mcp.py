@@ -137,3 +137,13 @@ async def test_proxy_search_passes_as_of(monkeypatch):
     _patch_client(monkeypatch, {"results": []}, record)
     await mcp_server.proxy_search("q", as_of="2026-03-01T00:00:00Z")
     assert record[0][2]["as_of"] == "2026-03-01T00:00:00Z"
+
+
+@pytest.mark.parametrize("empty", [[], ""])
+async def test_proxy_search_keeps_an_empty_scope(monkeypatch, empty):
+    # dropping it would turn "may read nothing" into a search over everything
+    record = []
+    _patch_client(monkeypatch, {"results": []}, record)
+    await mcp_server.proxy_search("q", tenant_id=empty, sources=empty)
+    body = record[0][2]
+    assert body["tenant_id"] == empty and body["sources"] == empty

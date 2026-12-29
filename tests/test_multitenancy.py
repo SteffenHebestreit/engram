@@ -167,6 +167,16 @@ async def _assert_isolation(store, monkeypatch):
         )
         assert scoped and not any(is_b(r.chunk_id) for r in scoped)
 
+        # --- an empty scope set reads nothing, on every path ---
+        assert await store.vector_search(content_channel, q_emb, 20, []) == []
+        assert await store.fulltext_search("Topic", 20, []) == []
+        assert await store.nearest_chunks(q_emb, 20, -1.0, tenant_id=[]) == []
+        assert await store.source_document_ids([]) == []
+        for scope in ({"tenant_id": []}, {"sources": []}):
+            assert await search_mod.search(
+                store, None, "what is topic zero?", tuning=tune, **scope
+            ) == []
+
         # --- isolation of destructive ops: deleting B's docs leaves A's intact ---
         await store.delete_document(b_doc)
         await store.delete_document(b_dup)

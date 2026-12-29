@@ -87,5 +87,9 @@ def test_sources_scope_and_bad_input(start):
         ).json()["document_id"]
         assert _search(client, "meeting about budget", sources="me") == [mine]
         assert _search(client, "meeting", sources=["nobody"]) == []
+        # an empty list may read nothing; null, like leaving it out, everything
+        assert _search(client, "meeting", sources=[]) == []
+        assert _search(client, "meeting", tenant_id=[]) == []
+        assert _search(client, "meeting", sources=None, tenant_id=None)
         bad = client.post("/search", json={"query": "x", "as_of": "yesterday"})
         assert bad.status_code == 422

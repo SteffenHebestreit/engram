@@ -381,6 +381,10 @@ document's current `sources`.
 | `POST /eval` | judge-free retrieval eval of your own golden set against the live store |
 | `GET /health` | is everything alive, and which model endpoints does engram call (`model_endpoints`, `plugins`)? |
 
+`POST /search` takes a scope: `tenant_id` and `sources`, each one name or a list, and
+a chunk has to match both. Without them (or with `null`) it searches everything. An
+**empty list finds nothing**: it stands for a caller that may read no scope.
+
 `POST /search` also accepts a `tuning` object to override search-shaping
 settings **per request** (weights, strategies, HyDE, autocut, ...) without a
 redeploy, e.g. `{"query": "...", "tuning": {"hyde_enabled": false, "final_top_k": 5}}`.

@@ -68,7 +68,7 @@ async def search(
     the dense + fulltext channels filter in-scan (set membership, the same
     equality-class check as single-tenant reads), and the graph siblings (which
     can reach another scope's chunk via a shared keyword) are filtered here before
-    they enter the pool. `None` = unscoped search.
+    they enter the pool. `None` = unscoped search; an empty list = no results.
 
     With `sources` — one source token or a set (e.g. `["session:abc", "user:alice"]`)
     — the search is restricted to documents whose reference-counted `sources`
@@ -76,7 +76,8 @@ async def search(
     share one corpus across source tokens instead of stamping tenants at ingest.
     Resolved once to a document-id set (Store.source_document_ids), applied by
     every chunk-surfacing read and the sibling gate, and composed with the
-    tenant filter (AND). No matching documents = no results (fail-closed).
+    tenant filter (AND). No matching documents, or an empty list = no results
+    (fail-closed).
 
     With `as_of` the search sees the documents that were stored and still valid at
     that instant, resolved to the same document-id filter. It decides validity on
@@ -120,11 +121,12 @@ async def search(
     # ONCE, then every chunk-surfacing read applies a plain id-membership filter
     # (same shape as the tenant filter, so they compose). No matching documents
     # means nothing is readable — return empty rather than fall back to an
-    # unscoped read (fail-closed).
+    # unscoped read (fail-closed). The same goes for an empty scope list.
+    scopes = tenant_scopes(tenant_id)
     src = source_scopes(sources)
     doc_ids: list[str] | None = None
     if src is not None:
-        doc_ids = await store.source_document_ids(src)
+        doc_ids = await store.source_document_ids(src) if src else []
     if as_of is not None:
         if not supports(store, "documents_valid_at"):
             raise NotImplementedError("this store does not support as_of")
@@ -135,7 +137,7 @@ async def search(
         else:
             in_scope = set(doc_ids)
             doc_ids = [d for d in valid_then if d in in_scope]
-    if doc_ids is not None and not doc_ids:
+    if scopes == [] or (doc_ids is not None and not doc_ids):
         return []
     allowed_docs = set(doc_ids) if doc_ids is not None else None
     # pass the filter only when active: unfiltered reads stay byte-identical for
@@ -242,7 +244,6 @@ async def search(
     # the siblings are not — drop any outside the caller's scope set before they
     # enter the pool (the final isolation gate on the graph path). Same membership
     # test as the in-scan filters, so siblings cannot bypass the scope boundary.
-    scopes = tenant_scopes(tenant_id)
     if scopes is not None:
         siblings = [s for s in siblings if s.get("tenant_id") in scopes]
     # same final gate for the document-level source filter: a sibling reached

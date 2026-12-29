@@ -20,7 +20,7 @@ def test_source_scopes_normalization():
     assert source_scopes(None) is None
     assert source_scopes("session:s1") == ["session:s1"]  # bare string = one source
     assert source_scopes(["session:s1", "user:u1"]) == ["session:s1", "user:u1"]
-    assert source_scopes([]) is None  # empty list = no filter, not match-nothing
+    assert source_scopes([]) == []  # may read no source: matches nothing
 
 
 def test_scoped_fetch_k_and_tenant_back_compat():
@@ -76,6 +76,7 @@ async def test_engramdb_source_document_ids():
     assert sorted(await store.source_document_ids([WS])) == ["dc"]
     assert sorted(await store.source_document_ids([S1, OTHER])) == ["da", "db", "dc"]
     assert await store.source_document_ids(["session:nope"]) == []
+    assert await store.source_document_ids([]) == []
 
 
 async def test_engramdb_doc_ids_filter_on_reads():
@@ -143,6 +144,23 @@ async def test_search_sources_end_to_end(monkeypatch):
         store, None, "note", tuning=tune, sources=["session:nope"]
     )
     assert none == []
+
+    # an empty scope list is a caller that may read nothing, on either filter and
+    # whatever the other one allows — before the embedding endpoint sees the query
+    embedded = []
+
+    async def record_embed(client, text):
+        embedded.append(text)
+        return _vec(0.0)
+
+    with monkeypatch.context() as m:
+        m.setattr(search_mod, "embed_text", record_embed)
+        for scope in (
+            {"sources": []}, {"tenant_id": []},
+            {"sources": [S1], "tenant_id": []}, {"sources": [], "tenant_id": "t"},
+        ):
+            assert await search_mod.search(store, None, "note", tuning=tune, **scope) == []
+    assert not embedded
 
     # unscoped remains unchanged (sees all three documents)
     unscoped = await search_mod.search(store, None, "note", tuning=tune)
