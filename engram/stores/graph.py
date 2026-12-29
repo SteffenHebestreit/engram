@@ -6,7 +6,12 @@ from neo4j import AsyncDriver, AsyncGraphDatabase
 
 from ..config import get_settings
 from ..core.channels import resolve_vector_channels
-from ..core.schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
+from ..core.schema import (
+    SCHEMA_MISMATCH_MSG,
+    schema_guard_decision,
+    schema_signature,
+    wider_signatures,
+)
 
 # Extracted clusters, re-exported so existing callers and test monkeypatch seams
 # (graph.get_chunk_recency, graph.detect_communities, ...) keep resolving
@@ -82,7 +87,9 @@ async def init_schema(driver: AsyncDriver) -> None:
     # embedding model / dimension / channel set before serving stale results
     current_sig = schema_signature(settings)
     stored_sig = await _read_schema_signature(driver)
-    if schema_guard_decision(stored_sig, current_sig, settings.schema_guard_mode):
+    if schema_guard_decision(
+        stored_sig, current_sig, settings.schema_guard_mode, wider_signatures(settings)
+    ):
         log.warning(SCHEMA_MISMATCH_MSG)
 
     constraints = [

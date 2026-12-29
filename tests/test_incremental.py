@@ -4,8 +4,8 @@ from engram.config import Settings
 from engram.core import ingest as ingest_mod
 from engram.core.llm import ExtractionResult
 
-# default channels => these three embedding props per chunk
 PROPS = ["content_embedding", "summary_embedding", "keywords_embedding"]
+THREE_CHANNELS = {"summary_channel_enabled": True, "keywords_channel_enabled": True}
 
 
 class FakeStore:
@@ -35,7 +35,7 @@ class FakeStore:
 
 
 async def test_unchanged_chunks_are_reused(monkeypatch):
-    settings = Settings()  # reuse_unchanged_chunks defaults True
+    settings = Settings(**THREE_CHANNELS)  # reuse_unchanged_chunks defaults True
     monkeypatch.setattr(ingest_mod, "get_settings", lambda: settings)
     # new version chunks into ["A", "C"]: A is unchanged, C is new
     monkeypatch.setattr(ingest_mod, "get_chunker", lambda name: lambda text, s: ["A", "C"])

@@ -26,7 +26,12 @@ import numpy as np
 
 from ..core.channels import resolve_vector_channels
 from ..core.keywords import without_filler
-from ..core.schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
+from ..core.schema import (
+    SCHEMA_MISMATCH_MSG,
+    schema_guard_decision,
+    schema_signature,
+    wider_signatures,
+)
 from .store import STORES
 from .store_common import (
     coerce_sparse_weights,
@@ -178,7 +183,10 @@ class PgvectorStore:
                 )
                 row = await cur.fetchone()
             stored_sig = row["signature"] if row else None
-            if schema_guard_decision(stored_sig, current_sig, settings.schema_guard_mode):
+            if schema_guard_decision(
+                stored_sig, current_sig, settings.schema_guard_mode,
+                wider_signatures(settings),
+            ):
                 log.warning(SCHEMA_MISMATCH_MSG)
 
             await conn.execute(

@@ -243,7 +243,7 @@ class Settings(BaseSettings):
     # "default" is the opt-in quality upgrade: an LLM writes a sharper
     # one-sentence summary + keywords per chunk (one /chat/completions call per
     # fresh chunk — the ingest bottleneck it replaced). "none" = no metadata at
-    # all (pair with content-only channels for the naive-baseline cost).
+    # all (leave the summary/keywords channels off with it).
     # NOTE: this is effectively a FRESH-STORE flag. Switching it mid-corpus mixes
     # provenance in the summary/keywords vector channels (yake lead-sentence vs an
     # LLM gist vs empty embed to different points), so change it before the first
@@ -403,21 +403,23 @@ class Settings(BaseSettings):
     # proximity strategies registered via the engram.plugins entry point.
     graph_proximity_mode: str = "decay"
 
-    # per-channel weights when fusing the default three vector indexes; these
-    # feed the built-in channel set (see engram/core/channels.py)
+    # per-channel weights when fusing the built-in vector indexes (see
+    # engram/core/channels.py); the last two only count when their channel is on
     content_channel_weight: float = 1.0
     summary_channel_weight: float = 0.9
     keywords_channel_weight: float = 0.8
-    # disable the summary/keywords vector channels to cut embeddings-per-chunk
-    # (content-only => 1 embedding/chunk, the naive-baseline cost). Changing the
-    # active channel set changes the schema signature, so flip these on a fresh
-    # store / before the first ingest. Ignored when vector_channels is set.
-    summary_channel_enabled: bool = True
-    keywords_channel_enabled: bool = True
+    # one embedding per chunk, of its text. These two add an embedding of its
+    # summary / its keywords, each with an index of its own; off since measured at
+    # best equal on short and long documents (bench/RESULTS.md, 1h and 1i). Turn
+    # them on before the first ingest: a store without these vectors refuses to
+    # start with them (schema guard); turning them off is fine at any time.
+    # Ignored when vector_channels is set.
+    summary_channel_enabled: bool = False
+    keywords_channel_enabled: bool = False
     # full override of the vector channel set as JSON (e.g.
     # VECTOR_CHANNELS='[{"name":"content","index":"chunk_content_idx",
     # "embedding_prop":"content_embedding","source":"text","weight":1.0}]');
-    # None = use the built-in three weighted from the settings above
+    # None = use the built-in channels from the settings above
     vector_channels: list[VectorChannel] | None = None
     # weight of the fulltext (BM25-style) channel after max-normalization
     fulltext_channel_weight: float = 0.7

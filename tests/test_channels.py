@@ -10,27 +10,26 @@ from engram.stores import graph
 from engram.stores.store_neo4j import Neo4jStore
 
 
-def test_default_channels_match_legacy_shape():
+def test_one_embedding_per_chunk_by_default():
     channels = resolve_vector_channels(Settings())
+    assert [(c.index, c.embedding_prop, c.source, c.weight) for c in channels] == [
+        ("chunk_content_idx", "content_embedding", "text", 1.0)
+    ]
+
+
+def test_channel_enable_flags_add_channels():
+    both = {"summary_channel_enabled": True, "keywords_channel_enabled": True}
+    channels = resolve_vector_channels(Settings(**both))
+    # names as before 0.14, so that existing stores keep working with them
     assert [(c.index, c.embedding_prop, c.weight) for c in channels] == [
         ("chunk_content_idx", "content_embedding", 1.0),
         ("chunk_summary_idx", "summary_embedding", 0.9),
         ("chunk_keywords_idx", "keywords_embedding", 0.8),
     ]
-    # legacy per-channel weight env overrides still flow through
-    reweighted = resolve_vector_channels(Settings(summary_channel_weight=0.5))
+    reweighted = resolve_vector_channels(Settings(**both, summary_channel_weight=0.5))
     assert reweighted[1].weight == 0.5
-
-
-def test_channel_enable_flags_drop_channels():
-    # disabling both leaves only the canonical content channel (1 embedding/chunk)
-    only_content = resolve_vector_channels(
-        Settings(summary_channel_enabled=False, keywords_channel_enabled=False)
-    )
-    assert [c.name for c in only_content] == ["content"]
-    # disabling just keywords keeps content + summary
-    no_kw = resolve_vector_channels(Settings(keywords_channel_enabled=False))
-    assert [c.name for c in no_kw] == ["content", "summary"]
+    only_summary = resolve_vector_channels(Settings(summary_channel_enabled=True))
+    assert [c.name for c in only_summary] == ["content", "summary"]
 
 
 def test_explicit_channel_override_is_used_verbatim():

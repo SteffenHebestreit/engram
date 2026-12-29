@@ -33,7 +33,7 @@ is RAGFlow / Weaviate (engines) and Zep / Mem0 (memory).
 
 | Dimension | engram now | vs field | Verdict |
 |---|---|---|---|
-| Hybrid retrieval (dense+lexical+fusion) | 4 channels, DBSF convex fusion | Weaviate/RAGFlow have hybrid; ours adds 3 dense views + learned-sparse | **TS** |
+| Hybrid retrieval (dense+lexical+fusion) | dense + BM25, DBSF convex fusion | Weaviate/RAGFlow have hybrid; ours adds learned-sparse and optional dense views of summary and keywords | **TS** |
 | Reranking | cross-encoder + Qwen3 sidecar + ColBERT strategy + autocut | parity; Qwen3-4B swing still unmeasured | **TS** (CA pending bench) |
 | Graph-augmented ranking | NEXT_CHUNK + HAS_KEYWORD + **decay proximity in the ranker** (PPR removed: zero measured lift at ~65% of store latency) | most bolt graph on *beside* retrieval (GraphRAG); ours is *in* the fused score — but rigorous benches show it's a **robustness floor** (helps weak embedders, n.s. with bge-m3 on multi-hop, even when PPR was on) | **TS** |
 | Contextual Retrieval | embeddings **+ BM25**, built into ingest | LangChain has ContextualCompression (different); few engines bake in Anthropic-style contextual ingest | **CA** (measurement gated) |

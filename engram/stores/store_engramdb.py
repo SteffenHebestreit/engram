@@ -44,7 +44,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ..core.schema import SCHEMA_MISMATCH_MSG, schema_guard_decision, schema_signature
+from ..core.schema import (
+    SCHEMA_MISMATCH_MSG,
+    schema_guard_decision,
+    schema_signature,
+    wider_signatures,
+)
 from .engramdb_index import (
     LexicalIndex,
     PostingIndex,
@@ -171,7 +176,8 @@ class EngramDBStore:
         settings = get_settings()
         current = schema_signature(settings)
         if self._chunks and schema_guard_decision(
-            self._signature, current, settings.schema_guard_mode
+            self._signature, current, settings.schema_guard_mode,
+            wider_signatures(settings),
         ):
             log.warning(SCHEMA_MISMATCH_MSG)
         if self._signature != current:

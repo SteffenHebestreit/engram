@@ -57,8 +57,12 @@ def _sib(chunk_id: str, seed: str, via: str, direction: str, distance: int, stre
 
 @pytest.fixture
 def patched(monkeypatch):
-    # deterministic unit-test settings: no HyDE detour, no autocut trimming
-    settings = Settings(hyde_enabled=False, autocut_enabled=False)
+    # deterministic unit-test settings: no HyDE detour, no autocut trimming; three
+    # vector channels, so that the fusion of several is covered
+    settings = Settings(
+        hyde_enabled=False, autocut_enabled=False,
+        summary_channel_enabled=True, keywords_channel_enabled=True,
+    )
     monkeypatch.setattr(search_mod, "get_settings", lambda: settings)
 
     async def fake_embed_text(client, text):

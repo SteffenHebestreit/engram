@@ -81,9 +81,10 @@ class MetadataExtractor(Protocol):
     """A per-chunk metadata strategy.
 
     Must return an `ExtractionResult` exposing at least `summary` and
-    `keywords`; those feed the summary/keywords channels at ingest. A
-    domain-specific extractor (entities, code symbols, Q/A pairs) registers
-    under its own key and is selected via `Settings.metadata_extractor`.
+    `keywords`; those feed the fulltext index and the keyword graph, and the
+    summary/keywords channels where they are on. A domain-specific extractor
+    (entities, code symbols, Q/A pairs) registers under its own key and is
+    selected via `Settings.metadata_extractor`.
     """
 
     async def __call__(
@@ -102,11 +103,10 @@ def get_extractor(name: str) -> MetadataExtractor:
 async def extract_nothing(client: httpx.AsyncClient, chunk: str) -> ExtractionResult:
     """No-op extractor: no LLM call, empty summary/keywords.
 
-    The cheap end of the cost/quality trade-off — one embedding per chunk and
-    zero LLM round trips. Pair with content-only channels
-    (`summary_channel_enabled=false`, `keywords_channel_enabled=false`). Note
-    this also drops the summary's fulltext contribution and keyword-sibling
-    graph expansion, since both derive from this metadata.
+    The cheap end of the cost/quality trade-off: no extraction at all. Leave the
+    summary and keywords channels off with it (the default). Note this also drops
+    the summary's fulltext contribution and keyword-sibling graph expansion, since
+    both derive from this metadata.
     """
     return ExtractionResult(keywords=[], summary="")
 
@@ -115,12 +115,12 @@ async def extract_nothing(client: httpx.AsyncClient, chunk: str) -> ExtractionRe
 async def extract_yake(client: httpx.AsyncClient, chunk: str) -> ExtractionResult:
     """Statistical keyword extraction (YAKE) — no LLM, no network. The default.
 
-    Sits between `default` (LLM) and `none`: it populates the keyword channel
-    and the shared-keyword graph (so cross-document HAS_KEYWORD linking and
-    keyword-sibling expansion work) and gives the summary channel the chunk's
-    first sentence — all without a generative model, so ingest needs no chat
-    endpoint and isn't bottlenecked on per-chunk generation. Switch to `default`
-    for an LLM-written abstractive summary (an opt-in quality upgrade).
+    Sits between `default` (LLM) and `none`: it populates the shared-keyword
+    graph (so cross-document HAS_KEYWORD linking and keyword-sibling expansion
+    work) and takes the chunk's first sentence as its summary — all without a
+    generative model, so ingest needs no chat endpoint and isn't bottlenecked on
+    per-chunk generation. Switch to `default` for an LLM-written abstractive
+    summary (an opt-in quality upgrade).
 
     `KEYWORD_LANGUAGE` names the languages of the texts (see core/keywords.py).
     """
