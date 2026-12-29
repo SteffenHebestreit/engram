@@ -5,6 +5,8 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-29
+
 One embedding per chunk instead of three: better results on long documents, for a third
 of the embedding calls and vector memory. Existing stores start without a new ingest.
 
