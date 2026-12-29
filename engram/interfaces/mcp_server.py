@@ -37,9 +37,10 @@ async def proxy_search(
         body["top_k"] = top_k
     if preset:
         body["tuning"] = {"preset": preset}
-    if tenant_id:
+    # an empty scope is passed on, not dropped: it means "nothing", not "everything"
+    if tenant_id is not None:
         body["tenant_id"] = tenant_id
-    if sources:
+    if sources is not None:
         body["sources"] = sources
     if as_of:
         body["as_of"] = as_of
@@ -171,7 +172,8 @@ def build_server():
         unscoped knowledge base). `sources` restricts instead by the documents'
         reference-counted source tokens (one token or a list, e.g.
         ["session:abc", "user:alice"]) — the document-level scope filter for a
-        shared corpus; composes with tenant_id (AND).
+        shared corpus; composes with tenant_id (AND). To search everything leave
+        both out: an empty list or string finds nothing.
 
         `as_of` (ISO 8601, e.g. "2026-03-01T00:00:00Z") searches the knowledge base
         as it was at that moment, including facts that were superseded since. Omit

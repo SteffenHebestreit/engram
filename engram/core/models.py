@@ -44,13 +44,15 @@ class SearchRequest(BaseModel):
     # plus its swarm's shared scope: ["swarm1:alice", "swarm1:shared"]). The
     # filter is set membership over the single scope each document was written
     # with (0% cross-scope leakage); which scopes a caller may read is the
-    # caller/orchestrator's decision. None = unscoped search.
+    # caller/orchestrator's decision. None = unscoped search; an empty list = the
+    # caller may read no scope, so there are no results.
     tenant_id: str | list[str] | None = None
     # restrict the search to documents whose reference-counted `sources` array
     # intersects this set (one source or a list) — the DOCUMENT-level sibling of
     # tenant_id, for callers that scope a shared corpus by source tokens (e.g.
     # ["session:abc", "user:alice"]) instead of stamping tenants at ingest.
-    # Composes with tenant_id (AND). None = no source filter.
+    # Composes with tenant_id (AND). None = no source filter; an empty list = no
+    # results.
     sources: str | list[str] | None = None
     # search the knowledge base as it was at this instant: documents stored by
     # then and not yet superseded/invalidated then. A time without an offset is

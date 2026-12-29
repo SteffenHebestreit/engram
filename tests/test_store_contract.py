@@ -95,7 +95,7 @@ def test_tenant_scopes_normalization():
     assert tenant_scopes(None) is None
     assert tenant_scopes("t1") == ["t1"]  # bare string = one scope (back-compat)
     assert tenant_scopes(["a", "shared"]) == ["a", "shared"]
-    assert tenant_scopes([]) is None  # empty list = unscoped, not match-nothing
+    assert tenant_scopes([]) == []  # may read no scope: matches nothing
 
 
 # ── engramdb conformance (in-process, no services) ───────────────────────────
@@ -210,6 +210,11 @@ async def test_engramdb_scope_set_vector_and_fulltext_reads():
 
     near = await store.nearest_chunks(_vec(0.0), 10, -1.0, tenant_id=read_set)
     assert {n["id"] for n in near} == {"da:0", "ds:0"}
+
+    # an empty scope set reads nothing, on every path
+    assert await store.vector_search(content, _vec(0.0), 10, []) == []
+    assert await store.fulltext_search("note", 10, []) == []
+    assert await store.nearest_chunks(_vec(0.0), 10, -1.0, tenant_id=[]) == []
 
     # back-compat: a bare string is exactly the old single-tenant read
     solo = await store.vector_search(content, _vec(0.0), 10, ALICE)
