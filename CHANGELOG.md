@@ -5,6 +5,11 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-29
+
+A search with an empty scope list finds nothing instead of everything. Read the upgrade
+note if a client of yours sends empty lists.
+
 ### Changed
 - **An empty `tenant_id` or `sources` list in a search finds nothing.** Until now `[]`
   counted as "no filter", so a caller whose list of readable scopes came out empty got
