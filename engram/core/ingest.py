@@ -73,7 +73,7 @@ async def ingest_document(
     tenant_id: str | None = None,
     supersede_key: str | None = None,
 ) -> tuple[str, int, list[str]]:
-    """Full ingestion pipeline: chunk -> LLM metadata -> 3x embeddings -> graph.
+    """Full ingestion pipeline: chunk -> metadata -> embeddings -> graph.
 
     Returns (document_id, chunk_count, distinct keywords). A non-empty `source`
     is required: every document is reference-counted by the sources that pulled

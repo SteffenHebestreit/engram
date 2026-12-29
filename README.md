@@ -30,7 +30,7 @@ engram matches the quality of a well-tuned hybrid(dense + BM25) + rerank pipelin
 
 An *engram* is the physical trace a memory leaves in a brain. That's what
 ingestion leaves here: not a row in an index, but a structured imprint
-(linked, labelled, embedded three ways) that search can later *re-activate*. It
+(linked, labelled, embedded) that search can later *re-activate*. It
 unpacks into exactly what it is —
 **E**dge · **N**ode · **G**enerative · **R**etrieval · **A**ugmented · **M**emory:
 
@@ -38,7 +38,7 @@ unpacks into exactly what it is —
 - **Generative · Retrieval · Augmented**, the RAG, hiding in plain sight inside en**GRA**m.
 - **Memory**, the engram itself: a trace you re-activate, not a row you look up.
 
-Under the hood: four search channels, a knowledge graph, and a scoring pipeline
+Under the hood: search by meaning and by words, a knowledge graph, and a scoring pipeline
 built from ideas retrieval research says work (HyDE, DBSF convex fusion, graph
 proximity, MMR, median-proximity scoring, cross-encoder reranking) — in one small,
 readable FastAPI service, over a pluggable store (embedded **engramdb** / Neo4j /
@@ -54,7 +54,7 @@ pgvector).
  document ──► split into pages ──► keywords + a summary per page  (no LLM by default)
                                          │
                                          ▼
-                       3 embeddings per page (content / summary / keywords)
+                       1 embedding per page (of its text)
                                          │
                                          ▼
                ┌─────────────────────────────────────────────┐
@@ -69,10 +69,10 @@ pgvector).
 
         SEARCH  -  recalling & judging
         ─────────────────────────────────────
- question ─► 4 librarians ─► fair      ─► neighbour  ─► crowd
+ question ─► 2 librarians ─► fair      ─► neighbour  ─► crowd
              in parallel     grading      walk           check
-             (4 channels)    (DBSF +      (graph +       (median)
-                              fusion)      decay)           │
+             (meaning,       (DBSF +      (graph +       (median)
+              words)          fusion)      decay)           │
                                               │             ▼
                               diverse shortlist (MMR) ──► expert judge (reranker)
                                                                   │
@@ -92,7 +92,7 @@ When you feed a document in, it isn't just stored, it's *studied*:
    overlap would duplicate is already retrieved (see "Why engram barely cares
    about chunk size or overlap" further down).
 
-2. **Three name tags per page.** Every chunk gets a set of **keywords** and a
+2. **Name tags per page.** Every chunk gets a set of **keywords** and a
    short **summary** — by default with **no LLM**: keywords come from
    statistical extraction (YAKE) and the summary is the page's lead sentence,
    so ingestion needs no chat model and isn't bottlenecked on per-chunk
@@ -100,10 +100,13 @@ When you feed a document in, it isn't just stored, it's *studied*:
    `KEYWORD_LANGUAGE`, e.g. `de,en`.)
    (Want a sharper, abstractive gist? `METADATA_EXTRACTOR=default`
    has an LLM write them instead — an opt-in upgrade, not a measured one.)
-   Each of the three views (full text, summary, keywords) gets its **own
-   embedding**. Why? Because a question sometimes matches a page's exact words,
-   sometimes its gist, and sometimes just its topic. Three tags, three chances
-   to be found.
+   The keywords become the threads in step 4, and the word search reads the
+   summary along with the text. **Embedded is only the text itself.** Embeddings
+   of the summary and the keywords can be switched on
+   (`SUMMARY_CHANNEL_ENABLED`, `KEYWORDS_CHANNEL_ENABLED`), but in the benchmarks
+   on short and long documents they did not make the results better, and often
+   made them worse, at three times the cost
+   ([bench/RESULTS.md](bench/RESULTS.md) §1h, §1i).
 
 3. **A thread through the book.** Chunks are linked in reading order with
    *directional* `NEXT_CHUNK` edges: every page knows which page comes
@@ -140,18 +143,16 @@ and keeping it off means the default setup needs no chat LLM at all. (Enabled
 with the LLM down? We silently fall back to the plain question, search never
 breaks.)
 
-### 2. Four librarians search in parallel
+### 2. Two librarians search in parallel
 
-Your query runs against **four channels at once**:
+Your query runs against **two channels at once**:
 
 | Librarian | Looks at | Catches |
 |---|---|---|
 | Content | full chunk-text embedding | detailed semantic matches |
-| Summary | lead-sentence (or opt-in LLM-gist) embedding | "this page is *about* that" |
-| Keywords | topic-label embedding | thematic matches |
 | Fulltext (BM25) | the literal words | exact terms, names, error codes |
 
-The fourth matters more than people think: embeddings are great at meaning but
+The second matters more than people think: embeddings are great at meaning but
 terrible at `ERR_SSL_VERSION_MISMATCH`. The lexical librarian never misses an
 exact string.
 
@@ -166,13 +167,12 @@ the exam.
 
 ### 4. Votes add up (convex fusion)
 
-The four normalized opinions are then **summed** with weights, not max-picked.
-A page that the content librarian *and* the summary librarian *and* the
-keyword librarian all liked beats a page only one of them liked. **Agreement
-is evidence.** (Research agrees: tuned convex score combinations beat
-rank-only fusion.)
+The normalized opinions are then **summed** with weights, not max-picked. A page
+that both librarians liked beats a page only one of them liked. **Agreement is
+evidence.** (Research agrees: tuned convex score combinations beat rank-only
+fusion.)
 
-> **Optional fifth signal — learned-sparse (`SPARSE_ENABLED`, off by default).**
+> **Optional third signal — learned-sparse (`SPARSE_ENABLED`, off by default).**
 > engram already runs **BGE-M3**, which emits a SPLADE-style *learned-sparse*
 > term-weight vector alongside its dense one — and normally throws it away. Turn
 > it on and each chunk's sparse weights are stored at ingest and dotted against
@@ -233,7 +233,7 @@ about Kubernetes and one talks about cooking, the crowd has spoken.
 ### 8. The total score
 
 ```
-total = 0.55 × retrieval   (what the four librarians agreed on)
+total = 0.55 × retrieval   (what the librarians agreed on)
       + 0.30 × median      (how central to the crowd)
       + 0.15 × proximity   (how much ink reached it)
 ```
@@ -364,7 +364,7 @@ document's current `sources`.
 
 | Endpoint | What it does |
 |---|---|
-| `POST /documents` | ingest: chunk → metadata (keywords + summary, no LLM by default) → 3× embed → graph |
+| `POST /documents` | ingest: chunk → metadata (keywords + summary, no LLM by default) → embed → graph |
 | `GET /documents` | list what's in the library |
 | `DELETE /documents/{id}` | forget a document: every chunk, its edges, and orphaned keywords |
 | `POST /documents` with `supersede_key` | the same, and retire every older document that stated the previous value of that key |
@@ -540,7 +540,8 @@ Everything is a `.env` variable, with sane defaults and zero code changes:
 | Knob | Default | What it turns |
 |---|---|---|
 | `RETRIEVAL_WEIGHT` / `MEDIAN_WEIGHT` / `GRAPH_PROXIMITY_WEIGHT` | 0.55 / 0.30 / 0.15 | the total-score recipe |
-| `CONTENT/SUMMARY/KEYWORDS/FULLTEXT_CHANNEL_WEIGHT` | 1.0 / 0.9 / 0.8 / 0.7 | how loud each librarian speaks |
+| `CONTENT/FULLTEXT_CHANNEL_WEIGHT` | 1.0 / 0.7 | how loud each librarian speaks |
+| `SUMMARY/KEYWORDS_CHANNEL_ENABLED` | false / false | embed the summary / the keywords of each chunk too (weights: `SUMMARY/KEYWORDS_CHANNEL_WEIGHT`) |
 | `SEQUENCE_MAX_HOPS` | 3 | how many pages before/after to consider |
 | `GRAPH_PROXIMITY_MODE` | `decay` | graph-proximity strategy (`decay` per-hop fade is the only built-in; seam for custom plugins) |
 | `SEQUENCE_PROXIMITY_DECAY` | 0.7 | per-hop fade in `decay` mode |

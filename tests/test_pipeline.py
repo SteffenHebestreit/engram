@@ -14,7 +14,7 @@ def _sib(chunk_id, via, distance, strength):
 
 
 def test_default_fusion_convex_combines_channels():
-    settings = Settings()
+    settings = Settings(summary_channel_enabled=True, keywords_channel_enabled=True)
     channels = resolve_vector_channels(settings)  # weights 1.0 / 0.9 / 0.8
     # one hit in the content channel, two in summary so DBSF maps to {2/3, 1/3}
     channel_hits = [

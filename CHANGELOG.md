@@ -5,6 +5,36 @@ All notable changes to **engram**. Format loosely follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-29
+
+One embedding per chunk instead of three: better results on long documents, for a third
+of the embedding calls and vector memory. Existing stores start without a new ingest.
+
+### Changed
+- **By default a chunk is embedded once, by its text.** The vectors of its summary and of
+  its keywords are off (`SUMMARY_CHANNEL_ENABLED` and `KEYWORDS_CHANNEL_ENABLED`, now
+  `false`). On long documents (2,200 questions over Wikipedia articles, meetings and German
+  web pages) the search is better without them, nDCG@10 +0.024 [+0.016, +0.031], and on
+  none of the four datasets worse; on short documents it was already so. The same holds
+  for summaries and keywords written by an LLM (+0.011 [+0.002, +0.021]). Both are still
+  made: the word search and the keyword graph use them as before.
+- **A store that holds more of these vectors than the settings use is accepted at
+  startup.** So a store with the old default opens with the new one. The other direction
+  is still refused, because newer chunks lack the vectors.
+
+### Added
+- `bench/long_documents.py`, the measurement behind this (bench/RESULTS.md, 1i).
+
+### Upgrade notes
+- Nothing to do for the new default. The unused vectors of existing documents stay in the
+  store until the document is replaced or deleted.
+- To keep three vectors, set `SUMMARY_CHANNEL_ENABLED=true` and
+  `KEYWORDS_CHANNEL_ENABLED=true` **before** the first start with this version. After it,
+  the store counts as one with a single vector per chunk and refuses to start with three.
+- Back to 0.13 or older: set both to `false` there, then the store opens.
+- `SUMMARY_CHANNEL_WEIGHT` and `KEYWORDS_CHANNEL_WEIGHT` have no effect while their
+  channel is off.
+
 ## [0.13.0] - 2026-12-29
 
 A search with an empty scope list finds nothing instead of everything. Read the upgrade

@@ -57,7 +57,8 @@ paragraph/sentence-aligned fixed window with overlap.
 
 ### Metadata extractor
 `async (client, chunk) -> ExtractionResult` exposing at least `.summary` and
-`.keywords` (those feed the summary/keywords channels). The default `yake` is
+`.keywords` (they feed the fulltext index and the keyword graph, and the
+summary/keywords channels where those are on). The default `yake` is
 **LLM-free** — statistical keywords + the chunk's lead sentence — so ingest
 makes no per-chunk chat call; `default` is the opt-in LLM upgrade (sharper
 abstractive gist, one call per fresh chunk). A domain extractor might pull named
@@ -198,9 +199,10 @@ def _make(settings):
 ## Channels
 
 A *channel* is one independently-embedded view of a chunk with its own vector
-index and fusion weight. The default three (content / summary / keywords) are
-built from the `*_CHANNEL_WEIGHT` settings. Override the whole set with the
-`VECTOR_CHANNELS` JSON env var:
+index and fusion weight. By default there is one, the content. Two more are built
+in and off: `SUMMARY_CHANNEL_ENABLED=true` and `KEYWORDS_CHANNEL_ENABLED=true` embed
+the summary and the keywords too, weighted by `*_CHANNEL_WEIGHT`. Override the whole
+set with the `VECTOR_CHANNELS` JSON env var:
 
 ```json
 [
@@ -213,8 +215,10 @@ built from the `*_CHANNEL_WEIGHT` settings. Override the whole set with the
   custom extractor produces (e.g. `title`).
 - The content channel must keep `content_embedding`: that property is the
   canonical geometry vector used by median-proximity and MMR.
-- Changing the channel set changes the **schema signature** (see below); wipe
-  and re-ingest, or the guard will stop you.
+- Adding a channel changes the **schema signature** (see below); wipe and
+  re-ingest, or the guard will stop you. Turning the summary or keywords channel
+  *off* works on an existing store: its vectors stay where they are, unused, and new
+  chunks get none.
 
 **Incremental re-ingest.** Re-ingesting a document (same id, edited text)
 replaces it, but `REUSE_UNCHANGED_CHUNKS` (default on) makes any chunk whose
@@ -224,16 +228,11 @@ extraction + embedding. Localized edits cost re-embedding only the chunks they
 touch; a full reflow that shifts every chunk boundary still re-embeds everything.
 
 **Cheaper ingest.** The default `METADATA_EXTRACTOR=yake` is already LLM-free at
-ingest (0 LLM calls), while keeping the keyword graph and a lead-sentence
-summary. To go all the way to the naive baseline — *one* embedding per chunk —
-also drop the summary/keywords channels with `SUMMARY_CHANNEL_ENABLED=false` /
-`KEYWORDS_CHANNEL_ENABLED=false`. With the yake extractor left on, the keyword graph
-and the summary in the fulltext index stay, and search quality measured at least as
-good as with all three channels
-([bench/RESULTS.md, 1h](../bench/RESULTS.md)). `METADATA_EXTRACTOR=none` also saves
-the extraction, but then loses both. On an existing store, set
-`SUMMARY_CHANNEL_WEIGHT=0` / `KEYWORDS_CHANNEL_WEIGHT=0` instead: channels weighted 0
-are not searched, and the schema signature stays the same.
+ingest (0 LLM calls) and makes *one* embedding per chunk, while keeping the keyword
+graph and a lead-sentence summary in the fulltext index. `METADATA_EXTRACTOR=none`
+also saves the extraction, but then loses both. The two extra embeddings that were the
+default before 0.14 measured no better on short and long documents
+([bench/RESULTS.md, 1h and 1i](../bench/RESULTS.md)).
 
 ### Contextual Retrieval
 

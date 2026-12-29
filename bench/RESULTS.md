@@ -495,13 +495,13 @@ already ships.)*
 
 ## Benchmark 1h — do the summary/keywords vector channels earn their cost?
 
-By default a chunk is embedded three times: its text, its lead sentence and its YAKE
-keywords. `bench/channel_depth.py` runs the real `search()` with 1, 2 and 3 of these
+Until 0.13 a chunk was embedded three times by default: its text, its lead sentence and
+its YAKE keywords. `bench/channel_depth.py` runs the real `search()` with 1, 2 and 3 of these
 channels (BM25 and the keyword graph stay on in all of them) at several rerank
 depths. Production stack, SciFact + NFCorpus, 623 queries, every (query, document)
 pair scored once so that all rows are judged by identical scores.
 
-| nDCG@10 (SciFact / NFCorpus) | 3 channels (default) | 2 channels | content only |
+| nDCG@10 (SciFact / NFCorpus) | 3 channels | 2 channels | content only |
 |---|---|---|---|
 | fetch 12, rerank 15 (default) | 0.7291 / 0.3260 | 0.7352 / 0.3295 | **0.7514 / 0.3384** |
 | fetch 12, rerank 30 | 0.7430 / 0.3389 | 0.7491 / 0.3439 | 0.7476 / 0.3437 |
@@ -521,14 +521,68 @@ the reranker calls (5 ms per pair here); dropping the channels does it for free.
 gain comes from a minority of queries with large improvements (hence a clear CI and a
 sign test that is not significant), so read it as "not worse, and cheaper".
 
-To use it: `SUMMARY_CHANNEL_ENABLED=false` and `KEYWORDS_CHANNEL_ENABLED=false` on a
-fresh store. On an existing one, `SUMMARY_CHANNEL_WEIGHT=0` and
-`KEYWORDS_CHANNEL_WEIGHT=0` give the same search without re-ingesting. The default is
-unchanged, because it is part of the schema signature: existing stores would refuse to
-start.
-
 *Scope: one strong embedder, short documents (one chunk each), statistical metadata.
-LLM-written summaries, long documents or a weak embedder may differ; measure with
+Long documents and LLM-written metadata follow in 1i.*
+
+## Benchmark 1i — the same question on long documents
+
+In 1h every document was a single chunk. Here engram's own chunker cuts whole Wikipedia
+articles, meeting transcripts and web pages into many chunks on one topic each, which is
+where a summary or keyword vector would have to help. `bench/long_documents.py`, real
+`search()`, production stack, exact vector search, default depth (fetch 12, rerank 15),
+every (query, chunk) pair scored once.
+
+| dataset | right is | documents / chunks | queries | 3 channels | 2 channels | content only |
+|---|---|---|---|---|---|---|
+| NQ (Google questions, Wikipedia) | the chunk with the annotated passage | 1,200 / 24,730 | 600 | 0.6661 | 0.6652 | **0.6676** |
+| SQuAD (whole articles) | the chunk with the answer | 442 / 10,188 | 600 | 0.8524 | 0.8681 | **0.8868** |
+| QMSum (meetings) | the meeting | 197 / 6,167 | 600 | 0.8014 | 0.8182 | **0.8420** |
+| MLDR German (web pages) | the page | 1,200 / 8,693 | 400 | 0.8298 | 0.8312 | **0.8442** |
+
+(nDCG@10, YAKE metadata.)
+
+| paired Δ nDCG@10, content only − 3 channels | Δ | 95% CI | better / worse | sign-p |
+|---|---|---|---|---|
+| NQ | +0.0015 | [−0.0088, +0.0110] | 40 / 50 | 0.34 |
+| SQuAD | +0.0344 | [+0.0150, +0.0527] | 33 / 15 | 0.013 |
+| QMSum | +0.0406 | [+0.0262, +0.0572] | 58 / 23 | <0.001 |
+| MLDR German | +0.0144 | [+0.0004, +0.0290] | 20 / 17 | 0.74 |
+| **all 2,200** | **+0.0235** | [+0.0157, +0.0311] | 151 / 105 | 0.005 |
+| all, rerank 30 | +0.0066 | [+0.0022, +0.0110] | 80 / 68 | 0.37 |
+
+With everything at its default (at most 8 hits, autocut on), the right chunk or document
+was among the hits for 1,919 of the 2,200 queries with content only and for 1,856 with
+three channels; 93 were found only by the first, 30 only by the second.
+
+**With summaries and keywords written by an LLM** (engram's `default` extractor on a
+Qwen4-35B-A3B; 38 SQuAD articles and 38 meetings, 1,919 chunks, 900 queries; 8 chunks got
+YAKE metadata instead). The same sample with YAKE metadata for comparison:
+
+| nDCG@10 | 3 channels | 2 channels | content only | paired Δ, content only − 3 channels |
+|---|---|---|---|---|
+| SQuAD, LLM | 0.9439 | 0.9489 | **0.9604** | +0.0166 [+0.0064, +0.0286], 16 / 5 |
+| QMSum, LLM | 0.9135 | 0.9113 | **0.9138** | +0.0003 [−0.0180, +0.0164], 16 / 16 |
+| both, LLM | | | | **+0.0112** [+0.0021, +0.0207], 32 / 21 |
+| SQuAD, YAKE | 0.9384 | 0.9433 | **0.9565** | +0.0181 [+0.0075, +0.0303], 14 / 3 |
+| QMSum, YAKE | 0.8989 | 0.9049 | **0.9083** | +0.0094 [−0.0045, +0.0262], 12 / 12 |
+| both, YAKE | | | | **+0.0152** [+0.0062, +0.0251], 26 / 15 |
+
+Good metadata narrows the gap but does not turn it around: at rerank 30 the two are level
+(+0.0015 [−0.0025, +0.0063]). The sample is small and therefore easy (nDCG above 0.9), so
+it says less about the size of the effect than about its direction. With content only, LLM
+metadata against YAKE metadata is +0.0045 [−0.0003, +0.0097]: it still feeds BM25 and the
+keyword graph, but a gain is not shown.
+
+**One embedding per chunk is the default since 0.14.** The rule was set before the run:
+keep three if they are better overall or on any one dataset (95% CI above zero), switch to
+one if not and it loses at most 0.01 overall. The mechanism is the one from 1h: hits that
+match only by lead sentence or keyword list take places in the shortlist of 15. BM25 over
+text and summary and the keyword graph stay as they were.
+
+To embed the summary or the keywords again: `SUMMARY_CHANNEL_ENABLED=true`,
+`KEYWORDS_CHANNEL_ENABLED=true`, before the first ingest.
+
+*Scope: one strong embedder. With a weak one the extra vectors may do more; measure with
 `POST /eval` on your own corpus.*
 
 ---

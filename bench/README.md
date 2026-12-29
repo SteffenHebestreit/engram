@@ -7,7 +7,7 @@ architecture changes**, so the difference is the architecture, not the models.
 
 **📊 Results + analysis: [RESULTS.md](RESULTS.md).**
 
-## The two benchmarks
+## The benchmarks
 
 - **BEIR retrieval** ([compare.py](compare.py)) — SciFact + NFCorpus, nDCG@10 /
   Recall / MAP. Retrieval quality.
@@ -15,6 +15,10 @@ architecture changes**, so the difference is the architecture, not the models.
   *linked* supporting passages (HippoRAG's metric). engram runs its full graph
   pipeline (YAKE keyword graph + decay proximity; the historical PPR rows in
   RESULTS.md predate PPR's removal).
+
+- **Vector channels** ([channel_depth.py](channel_depth.py) on short documents,
+  [long_documents.py](long_documents.py) on long ones) — what embedding the summary and
+  the keywords of each chunk adds to embedding its text.
 
 ## The two configs
 

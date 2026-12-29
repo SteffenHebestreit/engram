@@ -49,9 +49,9 @@ async def search(
     """Search pipeline:
 
     1. embed the query (with HyDE opted in, short queries blend in the
-       embedding of an LLM-written hypothetical answer), hit all three vector
-       indexes (content/summary/keywords) plus the fulltext index as a lexical
-       fourth channel
+       embedding of an LLM-written hypothetical answer), hit the vector index of
+       every active channel (by default one, over the content) plus the fulltext
+       index as a lexical channel
     2. DBSF-normalize each channel and fuse as a convex combination, so a
        chunk corroborated by several channels outranks a single-channel hit
     3. expand the top seeds along the directional NEXT_CHUNK chain and via
